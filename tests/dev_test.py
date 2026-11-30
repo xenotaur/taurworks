@@ -22,7 +22,7 @@ def _write_executable_script(path: pathlib.Path, body: str) -> None:
 
 
 class ResolveDevCommandTest(unittest.TestCase):
-    def _chdir(self, target: pathlib.Path, *, git_root: bool = True):
+    def _chdir(self, target: pathlib.Path, *, git_root: bool = False):
         if git_root:
             (target / ".git").mkdir(exist_ok=True)
         original_cwd = pathlib.Path.cwd()
@@ -50,7 +50,7 @@ class ResolveDevCommandTest(unittest.TestCase):
             (project_root / ".taurworks").mkdir()
             script_path = project_root / "scripts" / "test"
             _write_executable_script(script_path, "#!/bin/sh\nexit 0\n")
-            self._chdir(project_root)
+            self._chdir(project_root, git_root=True)
 
             resolution = dev.resolve_dev_command("test")
 
@@ -97,7 +97,7 @@ class ResolveDevCommandTest(unittest.TestCase):
             script_path.parent.mkdir(parents=True)
             script_path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             # Deliberately not made executable.
-            self._chdir(project_root)
+            self._chdir(project_root, git_root=True)
 
             resolution = dev.resolve_dev_command("test")
 
