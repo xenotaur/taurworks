@@ -263,6 +263,9 @@ tw dev lint
 `tw dev ...` resolves commands from `[dev.commands]` first, then from a
 project-local `scripts/<command>` file. For a Dev Container project, the
 resolved command is executed through `devcontainer exec`.
+Project exports are passed as `--remote-env` arguments, so their values may
+be visible in local process listings. Do not put secrets in
+`[activation.exports]` for Dev Container projects.
 
 Check the active context inside the container:
 

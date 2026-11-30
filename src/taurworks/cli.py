@@ -319,7 +319,8 @@ def _handle_environment_command(args):
                 f"taurworks environment {args.environment_command}: {error}",
                 file=sys.stderr,
             )
-            raise SystemExit(1) from error
+            failure_code = 125 if args.environment_command == "enter" else 1
+            raise SystemExit(failure_code) from error
 
     args.environment_parser.print_help()
 

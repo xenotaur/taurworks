@@ -374,7 +374,10 @@ def resolve_dev_command(name: str) -> DevCommandResolution:
     """Resolve a dev command; environment mapping failures become unresolved."""
     try:
         return _resolve_dev_command(name)
-    except environments.EnvironmentError as error:
+    except (
+        environments.EnvironmentError,
+        project_internals.ProjectConfigError,
+    ) as error:
         return DevCommandResolution(
             resolved=False,
             argv=None,

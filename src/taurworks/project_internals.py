@@ -534,7 +534,7 @@ def activation_environment_from_config(config: dict[str, Any]) -> dict[str, str]
         {"type", "name"} if environment_type == "conda" else {"type", "config"}
     )
     unexpected_fields = sorted(set(environment_table) - allowed_fields)
-    if unexpected_fields:
+    if environment_type != "conda" and unexpected_fields:
         raise ProjectConfigError(
             f"unsupported field for {environment_type} activation environment: "
             + ", ".join(unexpected_fields)

@@ -22,8 +22,9 @@ def _write_executable_script(path: pathlib.Path, body: str) -> None:
 
 
 class ResolveDevCommandTest(unittest.TestCase):
-    def _chdir(self, target: pathlib.Path):
-        (target / ".git").mkdir(exist_ok=True)
+    def _chdir(self, target: pathlib.Path, *, git_root: bool = True):
+        if git_root:
+            (target / ".git").mkdir(exist_ok=True)
         original_cwd = pathlib.Path.cwd()
         os.chdir(target)
         self.addCleanup(os.chdir, original_cwd)
@@ -144,6 +145,49 @@ class ResolveDevCommandTest(unittest.TestCase):
         self.assertFalse(resolution.resolved)
         self.assertIsNone(resolution.argv)
         self.assertIn("could not be parsed", resolution.detail)
+
+    def test_invalid_activation_metadata_fails_clearly(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_root = pathlib.Path(temp_dir)
+            _write_project_config(
+                project_root,
+                'schema_version = 1\n\n[dev.commands]\ntest = "pytest"\n\n'
+                '[activation.environment]\ntype = "conda"\n',
+            )
+            self._chdir(project_root)
+
+            resolution = dev.resolve_dev_command("test")
+
+        self.assertFalse(resolution.resolved)
+        self.assertIsNone(resolution.argv)
+        self.assertIn("name value is required", resolution.detail)
+
+    def test_missing_git_root_remains_a_supported_resolution_path(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_root = pathlib.Path(temp_dir)
+            _write_project_config(
+                project_root,
+                'schema_version = 1\n\n[dev.commands]\ntest = "pytest"\n',
+            )
+            self._chdir(project_root, git_root=False)
+
+            resolution = dev.resolve_dev_command("test")
+
+        self.assertFalse((project_root / ".git").exists())
+        self.assertTrue(resolution.resolved)
+
+    def test_script_resolution_works_without_a_git_root(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_root = pathlib.Path(temp_dir)
+            script_path = project_root / "scripts" / "test"
+            _write_executable_script(script_path, "#!/bin/sh\nexit 0\n")
+            self._chdir(project_root, git_root=False)
+
+            resolution = dev.resolve_dev_command("test")
+
+        self.assertFalse((project_root / ".git").exists())
+        self.assertFalse(resolution.resolved)
+        self.assertIsNone(resolution.argv)
 
     def test_tier1_config_resolves_from_project_root_with_nested_working_dir(self):
         # Regression test (WI-DEV-WORKFLOW-AUTOMATION-0001 review): Tier 1

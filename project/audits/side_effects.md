@@ -551,8 +551,8 @@ Side effects observed:
 Assessment:
 
 - Command names explicitly select the delegated operation. Host and Conda
-  behavior is unchanged; Dev Container projects use argv-based `devcontainer
-  up`/`exec` calls and preserve delegated exit status.
+  commands still execute on the host, while Dev Container projects use
+  argv-based `devcontainer up`/`exec` calls and preserve delegated exit status.
 
 ### `taurworks environment prepare/enter`
 
@@ -568,6 +568,11 @@ Assessment:
 - These commands are explicit provider lifecycle operations used by sourced
   `tw activate`. They neither call Docker directly nor destroy/rebuild a
   container automatically.
+- `tw activate` deactivates a previous Taurworks-managed Conda environment
+  when switching to a project without Conda, clears exports from the previous
+  Taurworks activation, and sets the active project/provider marker variables.
+- Activation exports are passed to `devcontainer exec` as `--remote-env`
+  arguments, so their values may be visible in local process listings.
 
 ## Required audit answers
 

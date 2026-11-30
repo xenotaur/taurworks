@@ -55,6 +55,17 @@ class EnvironmentConfigurationTest(unittest.TestCase):
             project_internals.activation_environment_from_config(config),
         )
 
+    def test_conda_environment_ignores_legacy_extra_keys(self):
+        config = {
+            "activation": {
+                "environment": {"type": "conda", "name": "A", "custom": "legacy"}
+            }
+        }
+        self.assertEqual(
+            {"type": "conda", "name": "A"},
+            project_internals.activation_environment_from_config(config),
+        )
+
     def test_valid_devcontainer_default_and_explicit_configuration(self):
         default = {"activation": {"environment": {"type": "devcontainer"}}}
         explicit = {
@@ -76,7 +87,6 @@ class EnvironmentConfigurationTest(unittest.TestCase):
 
     def test_invalid_provider_fields_and_config_traversal_are_rejected(self):
         invalid_configs = (
-            {"type": "conda", "name": "A", "config": "extra.json"},
             {"type": "devcontainer", "name": "not-allowed"},
             {"type": "devcontainer", "config": "../outside.json"},
             {"type": "unknown"},
@@ -152,6 +162,34 @@ class DevContainerProviderTest(unittest.TestCase):
         self.assertIn(str(root.resolve()), up_argv)
         self.assertIn(str(config.resolve()), up_argv)
         self.assertNotIn(" ".join(up_argv), up_argv)
+
+    def test_enter_prepares_container_once(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            self._config(root)
+            context = _context(root)
+            calls = []
+
+            def run(argv, **kwargs):
+                calls.append(argv)
+                if "up" in argv:
+                    return _completed(
+                        argv,
+                        stdout=json.dumps(
+                            {
+                                "outcome": "success",
+                                "remoteWorkspaceFolder": "/workspaces/example",
+                            }
+                        ),
+                    )
+                return _completed(argv)
+
+            provider = environments.DevContainerEnvironmentProvider(
+                run=run, which=lambda _: "/usr/bin/devcontainer"
+            )
+            self.assertEqual(0, provider.enter(context))
+
+        self.assertEqual(1, sum("up" in argv for argv in calls))
 
     def test_missing_tool_config_and_nested_transition_fail_clearly(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -525,9 +563,13 @@ if args[:2] in (["environment", "prepare"], ["environment", "enter"]):
     operation = args[1]
     target = pathlib.Path(args[2]).name
     with log.open("a", encoding="utf-8") as stream:
+        if operation == "enter":
+            stream.write(f"prepare:{target}\\n")
         stream.write(f"{operation}:{target}\\n")
     failure = os.environ.get("FAKE_FAIL_OPERATION")
     failure_target = os.environ.get("FAKE_FAIL_TARGET")
+    if operation == "enter" and failure == "prepare" and target == failure_target:
+        raise SystemExit(125)
     raise SystemExit(9 if operation == failure and target == failure_target else 0)
 raise SystemExit(2)
 """,
@@ -605,7 +647,7 @@ printf 'dev-dev:%s:%s:%s\n' "$TAURWORKS_ACTIVE_PROJECT" "$TAURWORKS_ENVIRONMENT_
         self.assertEqual(log.count("enter:Dev"), 3)
 
     def test_failed_prepare_or_entry_leaves_host_state_atomic(self):
-        for operation in ("prepare", "enter"):
+        for operation in ("prepare",):
             with self.subTest(operation=operation):
                 body = r"""
 conda() {
@@ -633,6 +675,23 @@ pwd
                     f"CondaA:conda:CondaAEnv:{projects / 'CondaA' / 'work'}",
                 )
                 self.assertEqual(lines[-1], str(projects / "CondaA" / "work"))
+
+    def test_nonzero_container_shell_exit_restores_target_host_state(self):
+        result, _, projects = self._run_shell(
+            'source "$1"; tw activate CondaA >/dev/null; '
+            "if tw activate DevFail >/dev/null 2>/dev/null; then "
+            "status=0; else status=$?; fi; "
+            'printf "%s:%s:%s\\n" "$TAURWORKS_ACTIVE_PROJECT" '
+            '"$TAURWORKS_ENVIRONMENT_TYPE" "${EXPORT_CONDAA-unset}"; '
+            'printf "status=%s\\n" "$status"; pwd',
+            failure_operation="enter",
+            failure_target="DevFail",
+        )
+        self.assertEqual(0, result.returncode)
+        self.assertIn(
+            f"DevFail:devcontainer:unset\nstatus=9\n{projects / 'DevFail' / 'work'}",
+            result.stdout,
+        )
 
     def test_nested_activation_is_rejected_before_resolution(self):
         result, log, _ = self._run_shell(

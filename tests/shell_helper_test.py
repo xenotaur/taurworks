@@ -63,6 +63,33 @@ def _write_taurworks_module_shim(bin_dir: pathlib.Path) -> None:
 
 
 class ShellHelperTest(unittest.TestCase):
+    def test_previous_exports_clear_in_bash_and_zsh(self):
+        shells = [("bash", shutil.which("bash"))]
+        zsh_path = shutil.which("zsh")
+        if zsh_path:
+            shells.append(("zsh", zsh_path))
+
+        for shell_name, shell_path in shells:
+            with self.subTest(shell=shell_name):
+                result = subprocess.run(
+                    [
+                        shell_path,
+                        "-c",
+                        'source "$1" && export A=one B=two '
+                        "TAURWORKS_ACTIVE_EXPORTS=A,B && "
+                        "_tw_clear_activation_exports && "
+                        'test "${A+x}" != x && test "${B+x}" != x',
+                        shell_name,
+                        str(SHELL_HELPER),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=10,
+                    env=_subprocess_env(),
+                )
+                self.assertEqual(0, result.returncode, msg=result.stderr)
+
     def test_packaged_shell_helper_resource_is_readable(self):
         resource = importlib.resources.files("taurworks").joinpath(
             "resources/shell/taurworks-shell.sh"
@@ -1072,7 +1099,8 @@ class ShellHelperTest(unittest.TestCase):
                     'cd "$2" && '
                     "taurworks project create Alpha --local "
                     "--working-dir repo --create-working-dir >/dev/null && "
-                    "tw activate Alpha >/dev/null && pwd"
+                    "export none=keep && tw activate Alpha >/dev/null && "
+                    'test "$none" = keep && pwd'
                 ),
                 "bash",
                 str(SHELL_HELPER),

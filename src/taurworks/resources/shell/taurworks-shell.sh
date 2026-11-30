@@ -187,16 +187,16 @@ _tw_require_taurworks() {
 _tw_clear_activation_exports() {
     # Names originate from Taurworks' validated export-name parser. PATH is
     # deliberately left to the environment provider (not unset outright).
-    local old_ifs
+    local rest
     local export_name
-    old_ifs=$IFS
-    IFS=,
-    for export_name in ${TAURWORKS_ACTIVE_EXPORTS-}; do
+    rest=${TAURWORKS_ACTIVE_EXPORTS-}
+    while [ -n "$rest" ]; do
+        export_name=${rest%%,*}
+        if [ "$rest" = "$export_name" ]; then rest=""; else rest=${rest#*,}; fi
         if [ "$export_name" != "" ] && [ "$export_name" != "PATH" ]; then
             unset "$export_name"
         fi
     done
-    IFS=$old_ifs
 }
 
 _tw_activate() {
@@ -363,17 +363,20 @@ _tw_activate() {
     fi
 
     if [ "$environment_type" = "devcontainer" ]; then
-        if ! command taurworks environment prepare "$project_root"; then
-            printf '%s\n' "tw activate: failed to prepare Dev Container environment for $project_name" >&2
-            return 1
-        fi
         printf '%s\n' "tw activate: entering Dev Container for $project_name; exit its shell before switching projects." >&2
         if [ "$activation_message_configured" = "True" ]; then
             printf '%s\n' "$activation_message"
         fi
-        if ! command taurworks environment enter "$project_root"; then
+        if command taurworks environment enter "$project_root"; then
+            status=0
+        else
+            status=$?
+        fi
+        if [ "$status" -eq 125 ]; then
             printf '%s\n' "tw activate: Dev Container shell entry failed; host shell state was left unchanged." >&2
-            return 1
+            return "$status"
+        elif [ "$status" -ne 0 ]; then
+            printf '%s\n' "tw activate: Dev Container shell ended with status $status; restoring host project state." >&2
         fi
         if [ "${TAURWORKS_ENVIRONMENT_TYPE-}" = "conda" ] && type conda >/dev/null 2>&1; then
             if ! conda deactivate; then
@@ -391,7 +394,7 @@ _tw_activate() {
         export TAURWORKS_EXECUTION_ENVIRONMENT="host"
         export TAURWORKS_ACTIVE_EXPORTS=""
         printf '%s\n' "tw activate: returned to host control for $project_name at $resolved_working_dir"
-        return 0
+        return "$status"
     fi
 
     if [ "$environment_configured" = "True" ]; then
@@ -431,6 +434,9 @@ _tw_activate() {
         export TAURWORKS_ENVIRONMENT_TYPE="host"
     fi
     export TAURWORKS_EXECUTION_ENVIRONMENT="host"
+    if [ "$activation_export_names" = "none" ]; then
+        activation_export_names=""
+    fi
     export TAURWORKS_ACTIVE_EXPORTS="$activation_export_names"
 
     if [ "$working_dir_configured" != "True" ] && [ "$guidance" != "" ]; then
