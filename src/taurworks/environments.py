@@ -384,13 +384,18 @@ class DevContainerEnvironmentProvider(EnvironmentProvider):
                 / relative_marker.as_posix()
             ).as_posix()
 
-        shell_command = 'cd -- "$1" && exec "${SHELL:-/bin/sh}" -l'
+        shell_command = (
+            "login_shell=${SHELL:-/bin/sh}; "
+            'if ! command -v "$login_shell" >/dev/null 2>&1; then '
+            "printf 'Dev Container login shell is unavailable: %s\\n' "
+            '"$login_shell" >&2; exit 127; fi; '
+            'cd -- "$1"'
+        )
         command_args = [str(prepared.container_working_dir)]
         if marker_in_container is not None:
-            shell_command = (
-                'cd -- "$1" && printf entered > "$2" && exec "${SHELL:-/bin/sh}" -l'
-            )
+            shell_command += ' && printf entered > "$2"'
             command_args.append(marker_in_container)
+        shell_command += ' && exec "$login_shell" -l'
         command = (
             "/bin/sh",
             "-lc",

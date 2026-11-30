@@ -363,6 +363,50 @@ class DevContainerProviderTest(unittest.TestCase):
             any('printf entered > "$2"' in argument for argument in enter_args)
         )
 
+    def test_interactive_entry_does_not_mark_missing_login_shell_as_entered(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            self._config(root)
+            context = _context(root)
+            marker = root / ".taurworks-entry.test"
+            marker.touch()
+            entry_results = []
+
+            def run(argv, **kwargs):
+                if "up" in argv:
+                    return _completed(
+                        argv,
+                        stdout=json.dumps(
+                            {
+                                "outcome": "success",
+                                "remoteWorkspaceFolder": str(root),
+                            }
+                        ),
+                    )
+                if "test" in argv and "-d" in argv:
+                    return _completed(argv)
+
+                shell_argv = argv[argv.index("-lc") - 1 :]
+                result = subprocess.run(
+                    shell_argv,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env={**os.environ, "SHELL": str(root / "missing-shell")},
+                )
+                entry_results.append(result)
+                return result
+
+            provider = environments.DevContainerEnvironmentProvider(
+                run=run, which=lambda _: "/usr/bin/devcontainer"
+            )
+            exit_code = provider.enter(context, entry_marker=marker)
+            marker_contents = marker.read_text(encoding="utf-8")
+
+        self.assertNotEqual(exit_code, 0)
+        self.assertEqual(marker_contents, "")
+        self.assertIn("login shell is unavailable", entry_results[0].stderr)
+
 
 class DevCommandProviderExecutionTest(unittest.TestCase):
     def test_all_supported_commands_dispatch_through_configured_provider(self):
@@ -780,6 +824,35 @@ pwd
                 self.assertEqual(0, result.returncode, msg=result.stderr)
                 self.assertIn(
                     f"DevFail:devcontainer:unset:unset\nstatus=125\n{projects / 'DevFail' / 'work'}",
+                    result.stdout,
+                )
+                self.assertEqual(list(projects.glob("*/.taurworks-entry.*")), [])
+
+    def test_failed_container_entry_without_marker_preserves_host_state(self):
+        shells = ["bash"]
+        if shutil.which("zsh"):
+            shells.append("zsh")
+        for shell in shells:
+            with self.subTest(shell=shell):
+                result, _, projects = self._run_shell(
+                    'conda() { if [ "$1" = "activate" ]; then '
+                    'export CONDA_DEFAULT_ENV="$2"; return 0; fi; '
+                    'if [ "$1" = "deactivate" ]; then '
+                    "unset CONDA_DEFAULT_ENV; return 0; fi; return 1; }; "
+                    'source "$1"; tw activate CondaA >/dev/null; '
+                    "if tw activate DevFail >/dev/null 2>/dev/null; then "
+                    "result_status=0; else result_status=$?; fi; "
+                    'printf "%s:%s:%s:%s\\n" "$TAURWORKS_ACTIVE_PROJECT" '
+                    '"$TAURWORKS_ENVIRONMENT_TYPE" "${EXPORT_CONDAA-unset}" '
+                    '"${CONDA_DEFAULT_ENV-unset}"; '
+                    'printf "status=%s\\n" "$result_status"; pwd',
+                    failure_operation="launch",
+                    failure_target="DevFail",
+                    shell=shell,
+                )
+                self.assertEqual(0, result.returncode, msg=result.stderr)
+                self.assertIn(
+                    f"CondaA:conda:CondaA:CondaAEnv\nstatus=125\n{projects / 'CondaA' / 'work'}",
                     result.stdout,
                 )
                 self.assertEqual(list(projects.glob("*/.taurworks-entry.*")), [])

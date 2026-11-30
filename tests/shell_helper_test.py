@@ -21,6 +21,7 @@ def _subprocess_env() -> dict[str, str]:
     isolated_root = (
         pathlib.Path(tempfile.gettempdir()) / f"taurworks-shell-test-{os.getpid()}"
     )
+    shutil.rmtree(isolated_root, ignore_errors=True)
     env = dict(os.environ)
     existing = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = (
