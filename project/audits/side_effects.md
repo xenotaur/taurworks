@@ -395,14 +395,19 @@ Side effects observed:
 - `ENVIRONMENT_ACTIVATE` when `[activation.environment]` is configured with
   `type = "conda"` or `type = "devcontainer"`
 - `SUBPROCESS_MUTATING` for `devcontainer up` and interactive `devcontainer exec`
+- `FILESYSTEM_CREATE` and `FILESYSTEM_DELETE` for a temporary entry marker in
+  the project root during Dev Container activation
 - `SHELL_MUTATION` via Conda activation/deactivation, `export`/`unset`, and `cd`
 
 Assessment:
 
 - This is the explicit shell-mutating layer. Conda keeps its established
   current-shell flow. Dev Container activation first prepares and enters a child
-  shell through the host-side provider, then reconciles host control state only
-  after successful return. Nested container control is rejected.
+  shell through the host-side provider. A temporary project-root marker records
+  that the container command reached the shell wrapper, so host control state is
+  reconciled after the shell returns even when its exit status is nonzero. The
+  marker is removed before activation returns. Nested container control is
+  rejected.
 
 Recommendation:
 
@@ -681,9 +686,10 @@ Assessment:
      working directory.
    - Legacy top-level create/refresh create workspace, project, metadata, and
      repository directories.
-4. No current source path was found that deletes files/directories as part of a
-   Taurworks command. The audit helper scans for deletion patterns so future
-   changes are easier to spot.
+4. `tw activate` removes its temporary Dev Container entry marker after the
+   child command returns. No persistent user data is deleted by current command
+   paths. The audit helper scans for deletion patterns so future changes are
+   easier to spot.
 5. Most mutations are consistent with command names/flags. The main exception is
    legacy top-level `refresh` and `tw refresh`, where Conda creation and setup
    script creation are surprising.

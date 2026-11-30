@@ -216,6 +216,14 @@ def gather_dev_where_diagnostics(
         "container" if environment_provider == "devcontainer" else "host"
     )
 
+    if (
+        environment_provider == "devcontainer"
+        and not working_dir_configured
+        and working_dir_message == "paths.working_dir is not configured"
+    ):
+        work_directory_guess = str(project_root)
+        guess_source = "detected Taurworks project root"
+
     ok = True
     if environment_provider == "devcontainer" and project_root is not None:
         try:

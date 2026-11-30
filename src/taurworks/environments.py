@@ -27,9 +27,8 @@ def container_relative_working_dir(
     """Return the path of `host_working_dir` below `project_root`.
 
     A Dev Container only sees the project root, so a working directory that
-    resolves elsewhere (for example a symlink to an external checkout) cannot
-    be mapped. The project root itself and any directory enclosing it (such as
-    a Git root above the project) map to the container workspace root.
+    resolves elsewhere (for example a symlink to an external checkout or an
+    ancestor of the project root) cannot be mapped.
     """
     root = pathlib.Path(project_root).resolve()
     work_dir = pathlib.Path(host_working_dir).resolve()
@@ -37,8 +36,6 @@ def container_relative_working_dir(
         return work_dir.relative_to(root)
     except ValueError:
         pass
-    if work_dir in root.parents:
-        return pathlib.Path(".")
     raise EnvironmentError(
         f"working directory {work_dir} resolves outside the project root "
         f"{root}, so it cannot be mapped into a Dev Container. Point "
@@ -106,7 +103,12 @@ class EnvironmentProvider(abc.ABC):
         """Create or start reusable provider state when required."""
 
     @abc.abstractmethod
-    def enter(self, context: EnvironmentContext) -> int:
+    def enter(
+        self,
+        context: EnvironmentContext,
+        *,
+        entry_marker: pathlib.Path | None = None,
+    ) -> int:
         """Enter an interactive project environment and return its exit code."""
 
     @abc.abstractmethod
@@ -147,7 +149,12 @@ class HostEnvironmentProvider(EnvironmentProvider):
         self.validate(context)
         return PreparedEnvironment()
 
-    def enter(self, context: EnvironmentContext) -> int:
+    def enter(
+        self,
+        context: EnvironmentContext,
+        *,
+        entry_marker: pathlib.Path | None = None,
+    ) -> int:
         self.prepare(context)
         return 0
 
@@ -168,7 +175,12 @@ class CondaEnvironmentProvider(HostEnvironmentProvider):
             "Conda activation is performed by the sourced tw helper in the host shell",
         )
 
-    def enter(self, context: EnvironmentContext) -> int:
+    def enter(
+        self,
+        context: EnvironmentContext,
+        *,
+        entry_marker: pathlib.Path | None = None,
+    ) -> int:
         raise EnvironmentError(
             "Conda activation must be performed by the sourced `tw activate` helper"
         )
@@ -345,14 +357,46 @@ class DevContainerEnvironmentProvider(EnvironmentProvider):
             )
         return PreparedEnvironment(remote_workspace, container_working_dir)
 
-    def enter(self, context: EnvironmentContext) -> int:
+    def enter(
+        self,
+        context: EnvironmentContext,
+        *,
+        entry_marker: pathlib.Path | None = None,
+    ) -> int:
         prepared = self.prepare(context)
+        marker_in_container = None
+        if entry_marker is not None:
+            marker_path = pathlib.Path(entry_marker).resolve()
+            try:
+                relative_marker = marker_path.relative_to(
+                    context.project_root.resolve()
+                )
+            except ValueError as error:
+                raise EnvironmentError(
+                    "Dev Container entry marker must be inside the project root"
+                ) from error
+            if not marker_path.is_file():
+                raise EnvironmentError(
+                    f"Dev Container entry marker does not exist: {marker_path}"
+                )
+            marker_in_container = (
+                pathlib.PurePosixPath(prepared.container_workspace or "")
+                / relative_marker.as_posix()
+            ).as_posix()
+
+        shell_command = 'cd -- "$1" && exec "${SHELL:-/bin/sh}" -l'
+        command_args = [str(prepared.container_working_dir)]
+        if marker_in_container is not None:
+            shell_command = (
+                'cd -- "$1" && printf entered > "$2" && exec "${SHELL:-/bin/sh}" -l'
+            )
+            command_args.append(marker_in_container)
         command = (
             "/bin/sh",
             "-lc",
-            'cd -- "$1" && exec "${SHELL:-/bin/sh}" -l',
+            shell_command,
             "taurworks",
-            str(prepared.container_working_dir),
+            *command_args,
         )
         result = self._run(self._exec_args(context, command), check=False)
         return result.returncode

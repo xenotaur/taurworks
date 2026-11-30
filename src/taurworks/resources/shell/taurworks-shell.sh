@@ -201,7 +201,9 @@ _tw_clear_activation_exports() {
 
 _tw_activate() {
     local output
-    local status
+    local activation_status
+    local entry_marker
+    local entered
     local resolved_working_dir
     local working_dir_configured
     local working_dir_exists
@@ -274,19 +276,19 @@ _tw_activate() {
 
     if [ "$path_or_name" = "" ]; then
         if output=$(command taurworks project activate --shell 2>&1); then
-            status=0
+            activation_status=0
         else
-            status=$?
+            activation_status=$?
         fi
     else
         if output=$(command taurworks project activate "$path_or_name" --shell 2>&1); then
-            status=0
+            activation_status=0
         else
-            status=$?
+            activation_status=$?
         fi
     fi
 
-    if [ "$status" -ne 0 ]; then
+    if [ "$activation_status" -ne 0 ]; then
         if [ "$verbose" = "1" ]; then
             printf '%s\n' "$output" >&2
         else
@@ -300,7 +302,7 @@ _tw_activate() {
             fi
             _tw_activation_detail_command "$path_or_name"
         fi
-        return "$status"
+        return "$activation_status"
     fi
 
     local TAURWORKS_ACTIVATION_WORKING_DIR
@@ -367,16 +369,29 @@ _tw_activate() {
         if [ "$activation_message_configured" = "True" ]; then
             printf '%s\n' "$activation_message"
         fi
-        if command taurworks environment enter "$project_root"; then
-            status=0
-        else
-            status=$?
+        if ! entry_marker=$(command mktemp "$project_root/.taurworks-entry.XXXXXX"); then
+            printf '%s\n' "tw activate: could not create a temporary Dev Container entry marker; host shell state was left unchanged." >&2
+            return 1
         fi
-        if [ "$status" -eq 125 ]; then
+        if command taurworks environment enter --entry-marker "$entry_marker" "$project_root"; then
+            activation_status=0
+        else
+            activation_status=$?
+        fi
+        if [ -s "$entry_marker" ]; then
+            entered=True
+        else
+            entered=False
+        fi
+        command rm -f -- "$entry_marker"
+        if [ "$entered" != "True" ]; then
+            if [ "$activation_status" -eq 0 ]; then
+                activation_status=125
+            fi
             printf '%s\n' "tw activate: Dev Container shell entry failed; host shell state was left unchanged." >&2
-            return "$status"
-        elif [ "$status" -ne 0 ]; then
-            printf '%s\n' "tw activate: Dev Container shell ended with status $status; restoring host project state." >&2
+            return "$activation_status"
+        elif [ "$activation_status" -ne 0 ]; then
+            printf '%s\n' "tw activate: Dev Container shell ended with status $activation_status; restoring host project state." >&2
         fi
         if [ "${TAURWORKS_ENVIRONMENT_TYPE-}" = "conda" ] && type conda >/dev/null 2>&1; then
             if ! conda deactivate; then
@@ -394,7 +409,7 @@ _tw_activate() {
         export TAURWORKS_EXECUTION_ENVIRONMENT="host"
         export TAURWORKS_ACTIVE_EXPORTS=""
         printf '%s\n' "tw activate: returned to host control for $project_name at $resolved_working_dir"
-        return "$status"
+        return "$activation_status"
     fi
 
     if [ "$environment_configured" = "True" ]; then

@@ -1,6 +1,7 @@
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -328,6 +329,40 @@ class DevContainerProviderTest(unittest.TestCase):
         self.assertIn("/container/workspace/backend", argv)
         self.assertNotIn("capture_output", kwargs)
 
+    def test_interactive_entry_maps_marker_into_container_workspace(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            self._config(root)
+            context = _context(root)
+            marker = root / ".taurworks-entry.test"
+            marker.touch()
+            calls = []
+
+            def run(argv, **kwargs):
+                calls.append(argv)
+                if "up" in argv:
+                    return _completed(
+                        argv,
+                        stdout=json.dumps(
+                            {
+                                "outcome": "success",
+                                "remoteWorkspaceFolder": "/container/workspace",
+                            }
+                        ),
+                    )
+                return _completed(argv)
+
+            provider = environments.DevContainerEnvironmentProvider(
+                run=run, which=lambda _: "/usr/bin/devcontainer"
+            )
+            provider.enter(context, entry_marker=marker)
+
+        enter_args = calls[-1]
+        self.assertIn("/container/workspace/.taurworks-entry.test", enter_args)
+        self.assertTrue(
+            any('printf entered > "$2"' in argument for argument in enter_args)
+        )
+
 
 class DevCommandProviderExecutionTest(unittest.TestCase):
     def test_all_supported_commands_dispatch_through_configured_provider(self):
@@ -366,18 +401,22 @@ class DevCommandProviderExecutionTest(unittest.TestCase):
 
 
 class ContainerRelativeWorkingDirTest(unittest.TestCase):
-    def test_inside_equal_and_ancestor_map_and_external_is_rejected(self):
+    def test_inside_and_equal_map_and_external_or_ancestor_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             base = pathlib.Path(temp).resolve()
             root = base / "proj"
             (root / "sub").mkdir(parents=True)
             (base / "external").mkdir()
+            ancestor_link = root / "ancestor-link"
+            ancestor_link.symlink_to(base, target_is_directory=True)
             helper = environments.container_relative_working_dir
             self.assertEqual(helper(root, root / "sub"), pathlib.Path("sub"))
             self.assertEqual(helper(root, root), pathlib.Path("."))
-            # An enclosing directory (e.g. a Git root above the project root)
-            # keeps the established "." mapping.
-            self.assertEqual(helper(root, base), pathlib.Path("."))
+            for working_dir in (base, ancestor_link):
+                with self.subTest(working_dir=working_dir):
+                    with self.assertRaises(environments.EnvironmentError) as caught:
+                        helper(root, working_dir)
+                    self.assertIn("outside the project root", str(caught.exception))
             with self.assertRaises(environments.EnvironmentError) as caught:
                 helper(root, base / "external")
             self.assertIn("outside the project root", str(caught.exception))
@@ -561,6 +600,11 @@ if args[:2] == ["project", "activate"]:
     raise SystemExit(0)
 if args[:2] in (["environment", "prepare"], ["environment", "enter"]):
     operation = args[1]
+    entry_marker = None
+    if "--entry-marker" in args:
+        marker_index = args.index("--entry-marker")
+        entry_marker = pathlib.Path(args[marker_index + 1])
+        del args[marker_index:marker_index + 2]
     target = pathlib.Path(args[2]).name
     with log.open("a", encoding="utf-8") as stream:
         if operation == "enter":
@@ -570,6 +614,14 @@ if args[:2] in (["environment", "prepare"], ["environment", "enter"]):
     failure_target = os.environ.get("FAKE_FAIL_TARGET")
     if operation == "enter" and failure == "prepare" and target == failure_target:
         raise SystemExit(125)
+    if operation == "enter" and failure == "launch" and target == failure_target:
+        raise SystemExit(125)
+    if operation == "enter" and entry_marker is not None:
+        entry_marker.write_text("entered", encoding="utf-8")
+    if operation == "enter" and target == failure_target and failure == "enter":
+        raise SystemExit(9)
+    if operation == "enter":
+        raise SystemExit(int(os.environ.get("FAKE_ENTER_STATUS", "0")))
     raise SystemExit(9 if operation == failure and target == failure_target else 0)
 raise SystemExit(2)
 """,
@@ -577,7 +629,15 @@ raise SystemExit(2)
         )
         script.chmod(0o755)
 
-    def _run_shell(self, body: str, *, failure_operation=None, failure_target=None):
+    def _run_shell(
+        self,
+        body: str,
+        *,
+        failure_operation=None,
+        failure_target=None,
+        enter_status=None,
+        shell="bash",
+    ):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
             bin_dir = root / "bin"
@@ -598,8 +658,10 @@ raise SystemExit(2)
             if failure_operation:
                 env["FAKE_FAIL_OPERATION"] = failure_operation
                 env["FAKE_FAIL_TARGET"] = failure_target
+            if enter_status is not None:
+                env["FAKE_ENTER_STATUS"] = str(enter_status)
             result = subprocess.run(
-                ["bash", "-c", body, "bash", str(SHELL_HELPER)],
+                [shell, "-c", body, shell, str(SHELL_HELPER)],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -647,7 +709,7 @@ printf 'dev-dev:%s:%s:%s\n' "$TAURWORKS_ACTIVE_PROJECT" "$TAURWORKS_ENVIRONMENT_
         self.assertEqual(log.count("enter:Dev"), 3)
 
     def test_failed_prepare_or_entry_leaves_host_state_atomic(self):
-        for operation in ("prepare",):
+        for operation in ("prepare", "launch"):
             with self.subTest(operation=operation):
                 body = r"""
 conda() {
@@ -675,6 +737,7 @@ pwd
                     f"CondaA:conda:CondaAEnv:{projects / 'CondaA' / 'work'}",
                 )
                 self.assertEqual(lines[-1], str(projects / "CondaA" / "work"))
+                self.assertEqual(list(projects.glob("*/.taurworks-entry.*")), [])
 
     def test_nonzero_container_shell_exit_restores_target_host_state(self):
         result, _, projects = self._run_shell(
@@ -692,6 +755,34 @@ pwd
             f"DevFail:devcontainer:unset\nstatus=9\n{projects / 'DevFail' / 'work'}",
             result.stdout,
         )
+
+    def test_container_shell_exit_125_restores_host_state_and_preserves_status(self):
+        shells = ["bash"]
+        if shutil.which("zsh"):
+            shells.append("zsh")
+        for shell in shells:
+            with self.subTest(shell=shell):
+                result, _, projects = self._run_shell(
+                    'conda() { if [ "$1" = "activate" ]; then '
+                    'export CONDA_DEFAULT_ENV="$2"; return 0; fi; '
+                    'if [ "$1" = "deactivate" ]; then '
+                    "unset CONDA_DEFAULT_ENV; return 0; fi; return 1; }; "
+                    'source "$1"; tw activate CondaA >/dev/null; '
+                    "if tw activate DevFail >/dev/null 2>/dev/null; then "
+                    "result_status=0; else result_status=$?; fi; "
+                    'printf "%s:%s:%s:%s\\n" "$TAURWORKS_ACTIVE_PROJECT" '
+                    '"$TAURWORKS_ENVIRONMENT_TYPE" "${EXPORT_CONDAA-unset}" '
+                    '"${CONDA_DEFAULT_ENV-unset}"; '
+                    'printf "status=%s\\n" "$result_status"; pwd',
+                    enter_status=125,
+                    shell=shell,
+                )
+                self.assertEqual(0, result.returncode, msg=result.stderr)
+                self.assertIn(
+                    f"DevFail:devcontainer:unset:unset\nstatus=125\n{projects / 'DevFail' / 'work'}",
+                    result.stdout,
+                )
+                self.assertEqual(list(projects.glob("*/.taurworks-entry.*")), [])
 
     def test_nested_activation_is_rejected_before_resolution(self):
         result, log, _ = self._run_shell(

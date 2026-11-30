@@ -127,11 +127,18 @@ with `--remote-env`; host Conda variables are not copied.
 - To switch projects, exit the container shell first, then run
   `tw activate OTHER`. Nested activation from inside a Taurworks Dev Container
   fails with an explicit diagnostic.
-- The project's `[paths].working_dir` must resolve inside the project root,
-  because the container only sees that directory. A `working_dir` that is a
-  symlink to an external directory makes `tw activate`, `environment prepare`,
-  and `taurworks dev ...` fail with an explicit message; Host and Conda
-  projects are unaffected.
+- During entry, Taurworks creates a temporary `.taurworks-entry.*` marker in
+  the project root so it can distinguish a shell exit code from a failure to
+  enter. The project root must be writable. Taurworks removes the marker after
+  the container command returns; if activation is forcibly interrupted, a
+  marker may remain and can be deleted.
+- The project's `[paths].working_dir` must resolve to the project root or one
+  of its subdirectories, because the container only mounts the project root.
+  A directory above the project root, including one reached through a symlink,
+  cannot be mapped into the container and makes `tw activate`,
+  `environment prepare`, and `taurworks dev ...` fail with an explicit
+  message. Host and Conda projects can use working directories outside the
+  project root.
 - Containers are reused, never rebuilt, stopped, or removed merely because the
   shell exits.
 - Diagnostics distinguish: missing CLI, missing or escaping config path, failed

@@ -117,6 +117,10 @@ Rules for `working_dir`:
 - `"."` means the project root itself.
 - A component may be a symlink to a directory outside the project root. A
   dangling or looping symlink is rejected.
+- Dev Container projects require the resolved working directory to be the
+  project root or one of its subdirectories. A parent directory, including
+  one reached through a symlink, cannot be mapped because the container only
+  mounts the project root. Host and Conda projects may use external targets.
 - When unset, activation uses the project root and prints a warning.
 - When set but missing on disk, activation fails.
 

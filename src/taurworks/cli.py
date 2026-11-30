@@ -1,5 +1,6 @@
 import argparse
 import os
+import pathlib
 import sys
 
 from taurworks import dev
@@ -313,7 +314,10 @@ def _handle_environment_command(args):
             if args.environment_command == "prepare":
                 provider.prepare(context)
                 return
-            raise SystemExit(provider.enter(context))
+            entry_marker = (
+                pathlib.Path(args.entry_marker) if args.entry_marker else None
+            )
+            raise SystemExit(provider.enter(context, entry_marker=entry_marker))
         except environments.EnvironmentError as error:
             print(
                 f"taurworks environment {args.environment_command}: {error}",
@@ -1154,6 +1158,10 @@ def main(argv=None):
         "path_or_name",
         nargs="?",
         help="Optional project path or name; defaults to the current project.",
+    )
+    parser_environment_enter.add_argument(
+        "--entry-marker",
+        help=argparse.SUPPRESS,
     )
     parser_environment_enter.set_defaults(environment_parser=parser_environment)
     parser_environment_prepare = environment_subparsers.add_parser(
