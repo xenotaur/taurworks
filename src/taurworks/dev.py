@@ -482,7 +482,10 @@ def _resolve_dev_command(name: str) -> DevCommandResolution:
                 )
 
     script_path = pathlib.Path(work_dir) / "scripts" / name
-    if script_path.is_file():
+    has_project_boundary = project_root is not None or (
+        where["git_root_guess"] != "unresolved"
+    )
+    if has_project_boundary and script_path.is_file():
         if not os.access(script_path, os.X_OK):
             return DevCommandResolution(
                 resolved=False,

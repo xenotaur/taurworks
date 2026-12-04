@@ -183,7 +183,13 @@ class ResolveDevCommandTest(unittest.TestCase):
             _write_executable_script(script_path, "#!/bin/sh\nexit 0\n")
             self._chdir(project_root, git_root=False)
 
-            resolution = dev.resolve_dev_command("test")
+            no_project = project_internals.PathDiscovery(
+                root=None, source=project_internals.DiscoverySource.NONE
+            )
+            with mock.patch.object(
+                dev.manager, "find_project_root_for_path", return_value=no_project
+            ), mock.patch.object(dev, "_nearest_git_root", return_value=None):
+                resolution = dev.resolve_dev_command("test")
 
         self.assertFalse((project_root / ".git").exists())
         self.assertFalse(resolution.resolved)
