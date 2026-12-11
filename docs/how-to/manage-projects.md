@@ -159,8 +159,10 @@ taurworks project init ~/Workspace/Alpha --working-dir repo
 ```
 
 Commands run from inside `/fast-disk/alpha-checkout` still find the `Alpha`
-project. Link to the project's own work tree, not to a broad directory such
-as `$HOME` — see
+project for Host and Conda environments. Dev Container projects cannot use an
+external target or a link to a directory above the project root, because only
+the project root is mounted into the container. Link to the project's own work
+tree, not to a broad directory such as `$HOME` — see
 [the caution in Concepts](../explanation/concepts.md#symlinked-working-directories).
 
 ## Change or inspect the Conda environment
