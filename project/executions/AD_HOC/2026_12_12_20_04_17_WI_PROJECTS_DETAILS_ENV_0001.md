@@ -2,10 +2,10 @@
 execution_id: 2026_12_12_20_04_17_WI_PROJECTS_DETAILS_ENV_0001
 prompt_id: PROMPT(AD_HOC:WI_PROJECTS_DETAILS_ENV_0001)[2026-12-12T19:59:41+00:00]
 work_item: AD_HOC
-status: in_progress
+status: landed
 rerun_of:
 pr: https://github.com/xenotaur/taurworks/pull/126
-commit:
+commit: 26cd34d860c9b49853a3486e5731e2f4ad72469d
 created_at: 2026-12-12T20:04:17+00:00
 agent: claude_app
 instruction_source: project/work_items/proposed/WI-PROJECTS-DETAILS-ENV-0001.md
