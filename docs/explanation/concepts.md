@@ -72,9 +72,11 @@ another machine without editing its config.
 ### Symlinked working directories
 
 `working_dir` must be a relative path with no `..`, but a component may be a
-symlink that points outside the project root. This supports keeping the
-project's metadata in one place and its checkout on, say, a faster local
-disk.
+symlink that points outside the project root for Host and Conda projects. This
+supports keeping the project's metadata in one place and its checkout on, say,
+a faster local disk. Dev Container projects require the resolved target to
+remain inside the project root, since only that root is mounted. A symlink to
+an ancestor is outside the root and is rejected for the same reason.
 
 When you are inside such an external directory, there is no `.taurworks/`
 above you for Taurworks to find. So as a second step it checks whether the
