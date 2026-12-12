@@ -264,16 +264,19 @@ control characters per the TOML spec in `_toml_quote` (`\n`, `\t`, `\r`,
 values the way arrays and floats already are (`unsupported config value
 type for safe writer`), which at least fails without touching the file.
 
-**Status:** Deferred — a real silent-corruption bug, the most serious item
-in this batch, left out of PR #122 only because that PR is docs-only.
-`docs/reference/configuration.md` ("Hand-editing") now warns users to keep
-string values on one line. Reachable only by hand-editing a multi-line or
-control-character string and then running a rewriting command, but
-`[activation].message` is exactly the key the tutorial tells users to
-hand-edit. Worth a work item of its own rather than waiting for a trigger.
-`src/taurworks/global_config.py` has a similar `_toml_quote`, but the global
-writers edit text in place and were observed to preserve such values, so
-the global config is not known to be affected.
+**Status:** Resolved by `WI-CONFIG-WRITER-NEWLINE-0001`, which took the
+first candidate fix: `_toml_quote` now escapes `\b`, `\t`, `\n`, `\f`, `\r`
+and every other control character (`\uXXXX`), so such values round-trip
+through a rewrite as single-line escaped strings, with round-trip tests in
+`tests/project_internals_test.py` and a `project env set` regression test in
+`tests/cli_test.py`. The "Hand-editing" warning in
+`docs/reference/configuration.md` was replaced with a note that multi-line
+strings keep their value but are rewritten on one line. The global-config
+writer in `src/taurworks/global_config.py` already escapes newlines and the
+other C0 control characters (it quotes with `json.dumps`) and was left
+unchanged; it does not escape U+007F (DEL), which TOML also forbids raw — a
+much narrower gap, reachable only through a value such as a path containing
+DEL, and not addressed here.
 
 **Related:** `src/taurworks/project_internals.py` (`_toml_quote`,
 `_toml_scalar`, `write_project_config`); `docs/reference/configuration.md`

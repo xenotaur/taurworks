@@ -411,6 +411,58 @@ class ProjectInternalsTest(unittest.TestCase):
                 )
             self.assertIn("unsupported TOML key", str(context.exception))
 
+    def test_write_project_config_round_trips_special_characters(self):
+        cases = {
+            "newline": "line one\nline two",
+            "tab": "left\tright",
+            "carriage_return": "first\rsecond",
+            "crlf": "first\r\nsecond",
+            "backslash": "C:\\path\\name",
+            "double_quote": 'say "hello"',
+            "backspace_and_form_feed": "a\bb\fc",
+            "nul_and_escape": "a\x00b\x1bc\x1fd",
+            "delete": "a\x7fb",
+            "non_ascii": "caf\u00e9 \u2014 \u65e5\u672c\u8a9e \U0001f680",
+            "literal_escape_text": "not\\na newline",
+            "mixed": 'tab\t "quote" back\\slash\nnewline',
+        }
+        for label, value in cases.items():
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    project_dir = pathlib.Path(temp_dir) / "proj"
+                    (project_dir / ".taurworks").mkdir(parents=True)
+                    config = {
+                        "schema_version": 1,
+                        "project": {"name": "proj"},
+                        "activation": {"message": value},
+                    }
+                    project_internals.write_project_config(project_dir, config)
+                    config_path = project_internals.project_config_path(project_dir)
+                    with config_path.open("rb") as config_file:
+                        written_bytes = config_file.read()
+                    self.assertEqual(
+                        project_internals.read_project_config(project_dir), config
+                    )
+                    # Three keys, two table headers and two blank separators:
+                    # the value never spills onto extra lines.
+                    self.assertEqual(len(written_bytes.splitlines()), 7)
+
+    def test_write_project_config_escapes_control_characters(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_dir = pathlib.Path(temp_dir) / "proj"
+            (project_dir / ".taurworks").mkdir(parents=True)
+            project_internals.write_project_config(
+                project_dir,
+                {"activation": {"message": "a\nb\tc\x00d\x7fe\u00e9"}},
+            )
+            written = project_internals.project_config_path(project_dir).read_text(
+                encoding="utf-8"
+            )
+            self.assertEqual(
+                written,
+                '[activation]\nmessage = "a\\nb\\tc\\u0000d\\u007Fe\u00e9"\n',
+            )
+
     def test_scaffold_project_metadata_skips_config_with_unsupported_keys(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             project_dir = pathlib.Path(temp_dir) / "proj"
