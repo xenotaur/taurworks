@@ -281,3 +281,84 @@ DEL, and not addressed here.
 **Related:** `src/taurworks/project_internals.py` (`_toml_quote`,
 `_toml_scalar`, `write_project_config`); `docs/reference/configuration.md`
 ("Hand-editing"); `docs/tutorials/getting-started.md` (step 6).
+
+---
+
+## Make `projects --details` check the configured Conda environment
+
+**Noted:** 2026-12-12, observed while writing the end-user documentation in
+[PR #122](https://github.com/xenotaur/taurworks/pull/122) and recorded
+after the closeout of
+[PR #124](https://github.com/xenotaur/taurworks/pull/124).
+
+**Idea:** `list_projects` in `src/taurworks/manager.py` computes the
+"Conda Env Exists" line of `taurworks projects --details` (and
+`tw projects --details`) as `project["name"] in conda_envs` — it asks
+whether a Conda environment with the *project's own name* exists. It never
+reads the environment the project actually configures in
+`[activation.environment]` (set by `project env set`). A project whose
+environment is named differently from the project is reported as
+`✘ (missing)` even when its configured environment exists, and a project
+with no configured environment is reported as `✔` whenever an unrelated
+environment happens to share its name. The line also labels an existing
+environment `active`, which reads as "currently activated" although it
+only means "exists". Candidate fix: resolve the configured environment
+name from the project config, report that name and whether it exists, show
+"none configured" when there is none, and replace `active`/`missing` with
+`exists`/`missing`.
+
+**Status:** Deferred — a misleading diagnostic, not a correctness problem:
+activation itself uses the configured environment, so nothing is activated
+or modified wrongly. It predates the activation config (the check is left
+over from when the environment was always named after the project) and was
+out of scope for both PRs that noticed it. Worth fixing when the listing
+output is next touched, or sooner if the wrong `✘` confuses a user.
+
+**Related:** `src/taurworks/manager.py` (`list_projects`,
+`get_conda_environments`); `src/taurworks/cli.py` (`projects --details`);
+`docs/reference/cli.md` (`taurworks projects`);
+`docs/how-to/manage-projects.md`.
+
+---
+
+## Global-config writer leaves U+007F (DEL) unescaped
+
+**Noted:** 2026-12-12, found by the independent pre-PR review of
+[PR #124](https://github.com/xenotaur/taurworks/pull/124)
+(`WI-CONFIG-WRITER-NEWLINE-0001`) and reproduced there.
+
+**Idea:** `_toml_quote` in `src/taurworks/global_config.py` quotes strings
+with `json.dumps(value, ensure_ascii=False)`. That escapes U+0000–U+001F
+but writes U+007F (DEL) raw, and TOML forbids a raw DEL inside a basic
+string: `tomllib.loads` rejects the result with `Illegal character`. The
+values it quotes are the workspace root, registered project roots, and
+trusted-script paths and digests. The effect differs by writer:
+
+- The format-preserving writers that set the workspace root, a project
+  root or a trust record re-parse the updated text with `tomllib.loads`
+  *before* writing. A DEL-containing path is therefore rejected: the
+  writer raises a TOML parse error and the existing config is left
+  unchanged. Nothing is corrupted, but a legal path cannot be recorded and
+  the error does not explain why.
+- `write_config`, which regenerates the whole file, does not re-parse its
+  output, so it would persist the invalid line. No command in
+  `src/taurworks/` currently calls it.
+
+Candidate fix: give the global writer the same escaping the project-config
+writer now has (share one helper), or escape U+007F after `json.dumps`,
+with a round-trip test.
+
+**Status:** Deferred — a much narrower relative of the project-config bug
+resolved by `WI-CONFIG-WRITER-NEWLINE-0001`, which explicitly left the
+global writer out of scope. Reachable only through a filesystem path that
+contains a DEL character, which is legal but vanishingly rare; no such
+path has been observed, and on the paths commands actually use the result
+is a refused update rather than a damaged file. Act on it if the two
+`_toml_quote` helpers are ever consolidated, or if a report of a rejected
+or unparseable global config appears.
+
+**Related:** `src/taurworks/global_config.py` (`_toml_quote`, `write_config`,
+`_set_workspace_root_in_toml` and the project-root and trust-record
+writers); `src/taurworks/project_internals.py` (`_toml_quote`,
+`_toml_escape_char`); the resolved entry "Project-config writer corrupts
+strings containing newlines" above.
