@@ -332,8 +332,18 @@ with `json.dumps(value, ensure_ascii=False)`. That escapes U+0000–U+001F
 but writes U+007F (DEL) raw, and TOML forbids a raw DEL inside a basic
 string: `tomllib.loads` rejects the result with `Illegal character`. The
 values it quotes are the workspace root, registered project roots, and
-trusted-script paths and digests, so a path containing a DEL character
-would be written to the global config as a line that no longer parses.
+trusted-script paths and digests. The effect differs by writer:
+
+- The format-preserving writers that set the workspace root, a project
+  root or a trust record re-parse the updated text with `tomllib.loads`
+  *before* writing. A DEL-containing path is therefore rejected: the
+  writer raises a TOML parse error and the existing config is left
+  unchanged. Nothing is corrupted, but a legal path cannot be recorded and
+  the error does not explain why.
+- `write_config`, which regenerates the whole file, does not re-parse its
+  output, so it would persist the invalid line. No command in
+  `src/taurworks/` currently calls it.
+
 Candidate fix: give the global writer the same escaping the project-config
 writer now has (share one helper), or escape U+007F after `json.dumps`,
 with a round-trip test.
@@ -342,10 +352,12 @@ with a round-trip test.
 resolved by `WI-CONFIG-WRITER-NEWLINE-0001`, which explicitly left the
 global writer out of scope. Reachable only through a filesystem path that
 contains a DEL character, which is legal but vanishingly rare; no such
-path has been observed. Act on it if the two `_toml_quote` helpers are
-ever consolidated, or if a report of an unparseable global config appears.
+path has been observed, and on the paths commands actually use the result
+is a refused update rather than a damaged file. Act on it if the two
+`_toml_quote` helpers are ever consolidated, or if a report of a rejected
+or unparseable global config appears.
 
-**Related:** `src/taurworks/global_config.py` (`_toml_quote`,
+**Related:** `src/taurworks/global_config.py` (`_toml_quote`, `write_config`,
 `_set_workspace_root_in_toml` and the project-root and trust-record
 writers); `src/taurworks/project_internals.py` (`_toml_quote`,
 `_toml_escape_char`); the resolved entry "Project-config writer corrupts
