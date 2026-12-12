@@ -2,10 +2,10 @@
 execution_id: 2026_12_12_01_23_52_WI_CONFIG_WRITER_NEWLINE_0001
 prompt_id: PROMPT(WI-CONFIG-WRITER-NEWLINE-0001:WI_CONFIG_WRITER_NEWLINE_0001)[2026-12-11T23:46:27+00:00]
 work_item: WI-CONFIG-WRITER-NEWLINE-0001
-status: in_progress
+status: landed
 rerun_of:
 pr: https://github.com/xenotaur/taurworks/pull/124
-commit:
+commit: 6c9ecba97bdbd3ab4cf6d0f3febc6d726325911c
 created_at: 2026-12-12T01:23:52+00:00
 agent: claude_app
 instruction_source: project/work_items/proposed/WI-CONFIG-WRITER-NEWLINE-0001.md

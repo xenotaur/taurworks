@@ -2,10 +2,10 @@
 id: WI-CONFIG-WRITER-NEWLINE-0001
 title: 'Escape control characters in the project-config writer so rewrites cannot corrupt config.toml'
 type: deliverable
-status: proposed
+status: resolved
 blocked: false
 blocked_reason: null
-resolution: null
+resolution: "Implemented and merged in PR #124 (commit 6c9ecba): the project-config writer escapes control characters, with round-trip tests, a CLI regression test, and docs and backlog updates."
 related_focus:
   - FOCUS-CURRENT
 related_roadmap:
