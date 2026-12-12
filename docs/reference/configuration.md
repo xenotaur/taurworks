@@ -182,12 +182,13 @@ working-dir set`, `project init`, `legacy migrate --apply`, and so on):
   float, a date — the command fails with `unsupported config value type for
   safe writer` and leaves the file unchanged, rather than risk rewriting it
   incorrectly. Remove or re-express the value, or make the change by hand.
-- **Keep string values on one line, with no control characters.** A string
-  containing a newline (written as `\n`, or as a `"""` multi-line string)
-  is *not* rejected: the rewrite succeeds but writes the line break back
-  unescaped, leaving a file that no longer parses, and `tw activate` then
-  fails for that project until you repair it by hand. This most often
-  affects `[activation].message`; use a single-line message.
+- **Multi-line strings keep their value but not their layout.** A string
+  containing a newline, tab or other control character — written with
+  escapes such as `\n`, or as a `"""` multi-line string — is preserved
+  exactly, but the rewrite stores it as a single-line string with the
+  control characters escaped (`\n`, `\t`, `\r`, `\uXXXX`). A multi-line
+  `[activation].message` therefore still prints on several lines at
+  activation; only the way it is written in the file changes.
 
 Reading is unaffected: activation and `taurworks dev` parse the file as
 ordinary TOML.

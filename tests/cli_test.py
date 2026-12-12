@@ -629,6 +629,49 @@ class CliCommandTest(unittest.TestCase):
             )
             self.assertIn("environment_name: RoundTripEnv", show_result.stdout)
 
+    def test_project_env_set_preserves_multi_line_activation_message(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_dir = pathlib.Path(temp_dir) / "MultiLineMessageProject"
+            metadata_dir = project_dir / ".taurworks"
+            metadata_dir.mkdir(parents=True)
+            config_path = metadata_dir / "config.toml"
+            config_path.write_text(
+                "schema_version = 1\n"
+                "\n"
+                "[project]\n"
+                'name = "MultiLineMessageProject"\n'
+                "\n"
+                "[activation]\n"
+                'message = """\n'
+                "Welcome back.\n"
+                '\tRun "scripts/test" first.\n'
+                '"""\n'
+                'note = "escaped\\nnewline"\n',
+                encoding="utf-8",
+            )
+            expected_message = 'Welcome back.\n\tRun "scripts/test" first.\n'
+
+            set_args = ["project", "env", "set", "MultiLineEnv"]
+            set_result = _run_cli(set_args, project_dir)
+            self.assertEqual(
+                set_result.returncode,
+                0,
+                msg=_failure_message(set_args, set_result),
+            )
+
+            with config_path.open("rb") as config_file:
+                rewritten = tomllib.load(config_file)
+            self.assertEqual(rewritten["activation"]["message"], expected_message)
+            self.assertEqual(rewritten["activation"]["note"], "escaped\nnewline")
+
+            show_result = _run_cli(["project", "env", "show"], project_dir)
+            self.assertEqual(
+                show_result.returncode,
+                0,
+                msg=_failure_message(["project", "env", "show"], show_result),
+            )
+            self.assertIn("environment_name: MultiLineEnv", show_result.stdout)
+
     def test_config_legacy_sourcing_show_enable_disable_round_trip(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             cwd = pathlib.Path(temp_dir)

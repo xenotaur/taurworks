@@ -324,8 +324,36 @@ def read_project_config(project_root: pathlib.Path) -> dict[str, Any]:
         return tomllib.load(config_file)
 
 
+_TOML_SHORT_ESCAPES = {
+    "\\": "\\\\",
+    '"': '\\"',
+    "\b": "\\b",
+    "\t": "\\t",
+    "\n": "\\n",
+    "\f": "\\f",
+    "\r": "\\r",
+}
+
+
+def _toml_escape_char(char: str) -> str:
+    short_escape = _TOML_SHORT_ESCAPES.get(char)
+    if short_escape is not None:
+        return short_escape
+    code_point = ord(char)
+    if code_point < 0x20 or code_point == 0x7F:
+        return f"\\u{code_point:04X}"
+    return char
+
+
 def _toml_quote(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    """Render a string as a single-line TOML basic string.
+
+    TOML forbids raw control characters (U+0000-U+001F except tab, and
+    U+007F) inside a basic string, so they are escaped here; tab is escaped
+    too so the written value stays unambiguous. Non-ASCII text is written
+    as-is, since the file is UTF-8.
+    """
+    escaped = "".join(_toml_escape_char(char) for char in value)
     return f'"{escaped}"'
 
 
