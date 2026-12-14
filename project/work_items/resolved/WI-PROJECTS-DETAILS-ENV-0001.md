@@ -2,10 +2,10 @@
 id: WI-PROJECTS-DETAILS-ENV-0001
 title: 'Make projects --details report the configured Conda environment'
 type: deliverable
-status: proposed
+status: resolved
 blocked: false
 blocked_reason: null
-resolution: null
+resolution: "Implemented and merged in PR #127 (commit da2c519): projects --details reports the Conda environment configured in [activation.environment], with tests and docs and backlog updates."
 related_focus:
   - FOCUS-CURRENT
 related_roadmap:
