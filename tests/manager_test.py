@@ -15,6 +15,135 @@ class ManagerModuleTest(unittest.TestCase):
     def test_camel_to_snake(self):
         self.assertEqual(manager.camel_to_snake("ProjectName"), "project_name")
 
+    def _write_project(self, workspace, name, config_text=None):
+        project_dir = pathlib.Path(workspace) / name
+        project_dir.mkdir()
+        if config_text is not None:
+            metadata_dir = project_dir / ".taurworks"
+            metadata_dir.mkdir()
+            (metadata_dir / "config.toml").write_text(config_text, encoding="utf-8")
+        return project_dir
+
+    def _list_project_details(self, workspace, conda_envs, registered=()):
+        with (
+            unittest.mock.patch.object(
+                manager, "workspace_path", return_value=pathlib.Path(workspace)
+            ),
+            unittest.mock.patch.object(
+                manager,
+                "_registered_projects_from_config",
+                return_value=list(registered),
+            ),
+            unittest.mock.patch.object(
+                manager, "get_conda_environments", return_value=set(conda_envs)
+            ) as get_conda_environments,
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+        ):
+            manager.list_projects(show_details=True)
+        return stdout.getvalue(), get_conda_environments
+
+    @staticmethod
+    def _environment_config(name, environment_name):
+        return (
+            "schema_version = 1\n\n"
+            f'[project]\nname = "{name}"\n\n'
+            "[activation.environment]\n"
+            f'type = "conda"\nname = "{environment_name}"\n'
+        )
+
+    def test_list_projects_details_reports_configured_environment_exists(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            self._write_project(
+                temp_dir, "Alpha", self._environment_config("Alpha", "alpha-env")
+            )
+            output, get_conda_environments = self._list_project_details(
+                temp_dir, {"alpha-env"}
+            )
+        self.assertIn("Conda Env: alpha-env (exists)", output)
+        self.assertNotIn("active", output)
+        get_conda_environments.assert_called_once_with()
+
+    def test_list_projects_details_reports_configured_environment_missing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            self._write_project(
+                temp_dir, "Alpha", self._environment_config("Alpha", "alpha-env")
+            )
+            # An environment named after the project must not count.
+            output, _ = self._list_project_details(temp_dir, {"Alpha"})
+        self.assertIn("Conda Env: alpha-env (missing)", output)
+
+    def test_list_projects_details_ignores_same_named_env_when_none_configured(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            self._write_project(
+                temp_dir,
+                "Alpha",
+                'schema_version = 1\n\n[project]\nname = "Alpha"\n',
+            )
+            self._write_project(temp_dir, "Bare")
+            output, get_conda_environments = self._list_project_details(
+                temp_dir, {"Alpha", "Bare"}
+            )
+        self.assertEqual(output.count("Conda Env: none configured"), 2)
+        self.assertNotIn("Conda Env Exists", output)
+        # Nothing names an environment, so `conda env list` is never run.
+        get_conda_environments.assert_not_called()
+
+    def test_list_projects_details_reports_invalid_environment_config(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            self._write_project(
+                temp_dir,
+                "Broken",
+                (
+                    "schema_version = 1\n\n"
+                    '[project]\nname = "Broken"\n\n'
+                    '[activation.environment]\ntype = "venv"\nname = "x"\n'
+                ),
+            )
+            self._write_project(temp_dir, "Unparseable", "this is not toml = = =\n")
+            self._write_project(
+                temp_dir, "Good", self._environment_config("Good", "good-env")
+            )
+            output, _ = self._list_project_details(temp_dir, {"good-env"})
+        self.assertIn(
+            "Conda Env: invalid config (unsupported activation environment type",
+            output,
+        )
+        self.assertEqual(output.count("Conda Env: invalid config ("), 2)
+        # One unreadable project does not stop the rest of the listing.
+        self.assertIn("Conda Env: good-env (exists)", output)
+
+    def test_list_projects_details_uses_project_path_not_listed_name(self):
+        with (
+            tempfile.TemporaryDirectory() as workspace_dir,
+            tempfile.TemporaryDirectory() as elsewhere_dir,
+        ):
+            project_dir = self._write_project(
+                elsewhere_dir, "Real", self._environment_config("Real", "real-env")
+            )
+            output, _ = self._list_project_details(
+                workspace_dir,
+                {"real-env"},
+                registered=[{"name": "Other", "path": str(project_dir)}],
+            )
+        self.assertIn("- Other", output)
+        self.assertIn("Conda Env: real-env (exists)", output)
+
+    def test_configured_conda_environment_reads_only_project_config(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            configured = self._write_project(
+                temp_dir, "Alpha", self._environment_config("Alpha", "alpha-env")
+            )
+            bare = self._write_project(temp_dir, "Bare")
+            with unittest.mock.patch.object(manager.subprocess, "run") as run:
+                self.assertEqual(
+                    manager.configured_conda_environment(configured),
+                    ("alpha-env", None),
+                )
+                self.assertEqual(
+                    manager.configured_conda_environment(bare), (None, None)
+                )
+            run.assert_not_called()
+
     def test_get_directory_info_counts_files(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = pathlib.Path(temp_dir)

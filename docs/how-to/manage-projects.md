@@ -119,11 +119,12 @@ Available projects:
 Use `tw projects --details` for paths, config presence, and working
 directory. Two things to know about the detailed listing:
 
-- Its `Conda Env Exists` line checks for an environment with the same name
-  as the *project*, not the environment the project is configured to
-  activate. A project whose environment has a different name shows
-  `missing` even when activation works. Use `taurworks project env show
-  NAME` for the configured environment.
+- Its `Conda Env` line reports the environment the project is configured
+  to activate and whether Conda has it: `NAME (exists)` or
+  `NAME (missing)`. A project with no configured environment shows
+  `none configured`, even if a Conda environment happens to share the
+  project's name; set one with `taurworks project env set`. A config that
+  cannot be read shows `invalid config (...)` with the reason.
 - It counts files and total size by walking each project's whole directory
   tree, so it can be slow on large projects.
 

@@ -370,10 +370,15 @@ Lists projects: immediate subdirectories of the workspace root plus registry
 entries, each with a status (`initialized`, `workspace-only`, `legacy-admin`)
 and source. `--details` adds paths, config and working-directory state, a
 file count and total size (computed by walking each project's directory tree
-recursively), and whether a Conda environment with the same name as the
-project exists (which runs `conda`). That check does not consult
-`[activation.environment]`, so a project configured with a differently named
-environment is reported as `missing`.
+recursively), and a `Conda Env` line for the environment the project
+configures in `[activation.environment]`: `NAME (exists)` or
+`NAME (missing)`, `none configured` when the project has no config or
+configures no environment, or `invalid config (...)` when the config cannot
+be read or its environment table is invalid. `conda env list` is run only
+when at least one listed project configures an environment; if `conda`
+cannot be run, a warning is printed and every configured environment is
+shown as `missing`. A Conda environment that merely shares the project's
+name is not considered.
 
 **Writes:** nothing.
 

@@ -2877,6 +2877,10 @@ class CliCommandTest(unittest.TestCase):
         )
         self.assertIn("Status: legacy-admin", result.stdout)
         self.assertIn("not sourced by `tw activate`", result.stdout)
+        # Neither project configures an environment, so none is reported and
+        # the old name-based "Conda Env Exists" line is gone.
+        self.assertEqual(result.stdout.count("Conda Env: none configured"), 2)
+        self.assertNotIn("Conda Env Exists", result.stdout)
 
     def test_projects_details_reports_missing_working_dir_as_not_eligible(self):
         with tempfile.TemporaryDirectory() as temp_dir:

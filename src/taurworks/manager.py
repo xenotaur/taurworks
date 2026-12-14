@@ -552,6 +552,44 @@ def find_current_project(
     return row, discovery
 
 
+def configured_conda_environment(project_dir) -> tuple[str | None, str | None]:
+    """Return the Conda environment a project is configured to activate.
+
+    The result is `(name, error)`: `name` is the environment named in the
+    project's `[activation.environment]` table, or None when the project has
+    no config or configures no environment; `error` describes a config that
+    could not be read or holds an invalid environment table, and is None
+    otherwise. This only reads the project config; it never runs `conda`.
+    """
+    project_path = pathlib.Path(project_dir)
+    if not project_internals.project_config_path(project_path).is_file():
+        return None, None
+    try:
+        config = project_internals.read_project_config(project_path)
+        environment = project_internals.activation_environment_from_config(config)
+    except (
+        project_internals.ProjectConfigError,
+        OSError,
+        tomllib.TOMLDecodeError,
+        UnicodeDecodeError,
+    ) as error:
+        return None, str(error)
+    if environment is None:
+        return None, None
+    return environment["name"], None
+
+
+def describe_conda_environment(
+    name: str | None, error: str | None, conda_envs: set[str]
+) -> str:
+    """Describe a project's configured Conda environment for the detail listing."""
+    if error is not None:
+        return f"invalid config ({error})"
+    if name is None:
+        return "none configured"
+    return f"{name} ({'exists' if name in conda_envs else 'missing'})"
+
+
 def list_projects(show_details=False):
     """List workspace and registered projects with status classification."""
     projects = gather_global_projects()
@@ -559,15 +597,28 @@ def list_projects(show_details=False):
         print("No projects found.")
         return
 
-    conda_envs = get_conda_environments() if show_details else set()
+    configured_environments: dict[int, tuple[str | None, str | None]] = {}
+    conda_envs: set[str] = set()
+    if show_details:
+        for index, project in enumerate(projects):
+            configured_environments[index] = configured_conda_environment(
+                str(project["path"])
+            )
+        # `conda env list` is only worth running when some listed project
+        # actually names an environment to look up.
+        if any(name is not None for name, _ in configured_environments.values()):
+            conda_envs = get_conda_environments()
     name_width = max(len(str(project["name"])) for project in projects)
     status_width = max(len(str(project["status"])) for project in projects)
 
     print("Available projects:\n")
-    for project in projects:
+    for index, project in enumerate(projects):
         if show_details:
             project_dir = str(project["path"])
-            has_env = project["name"] in conda_envs
+            environment_name, environment_error = configured_environments[index]
+            conda_env_description = describe_conda_environment(
+                environment_name, environment_error, conda_envs
+            )
             dir_size, file_count = get_directory_info(project_dir)
             size_str = f"{dir_size / (1024*1024):.2f} MB"
             print(f"- {project['name']}")
@@ -592,10 +643,7 @@ def list_projects(show_details=False):
             print(f"  ├── Resolved Working Dir: {project['resolved_working_dir']}")
             print(f"  ├── Working Dir Exists: {project['working_dir_exists']}")
             print(f"  ├── Status Message: {project['status_message']}")
-            print(
-                f"  ├── Conda Env Exists: {'✔' if has_env else '✘'} "
-                f"({'active' if has_env else 'missing'})"
-            )
+            print(f"  ├── Conda Env: {conda_env_description}")
             print(f"  ├── Files: {file_count}, Size: {size_str}\n")
         else:
             print(

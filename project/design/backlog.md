@@ -307,12 +307,13 @@ name from the project config, report that name and whether it exists, show
 "none configured" when there is none, and replace `active`/`missing` with
 `exists`/`missing`.
 
-**Status:** Deferred — a misleading diagnostic, not a correctness problem:
-activation itself uses the configured environment, so nothing is activated
-or modified wrongly. It predates the activation config (the check is left
-over from when the environment was always named after the project) and was
-out of scope for both PRs that noticed it. Worth fixing when the listing
-output is next touched, or sooner if the wrong `✘` confuses a user.
+**Status:** Resolved by `WI-PROJECTS-DETAILS-ENV-0001`. The detail listing
+now prints a `Conda Env` line built from the project's
+`[activation.environment]`: `NAME (exists)` or `NAME (missing)`,
+`none configured`, or `invalid config (...)`. `conda env list` is run only
+when a listed project configures an environment, and the `active` label is
+gone. A legacy project whose environment is named after the project now
+shows `none configured` until one is set with `project env set`.
 
 **Related:** `src/taurworks/manager.py` (`list_projects`,
 `get_conda_environments`); `src/taurworks/cli.py` (`projects --details`);
