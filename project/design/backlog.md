@@ -412,23 +412,43 @@ writes with `config_path.write_text(...)`, which truncates the existing
 anything fails after the truncation, the project is left with an empty or
 partial config. One reproducible trigger is a string containing a lone
 surrogate (for example `"x\ud800"`): `write_text` raises
-`UnicodeEncodeError` and the file is left at 0 bytes. An interrupted
-process or a full disk at the wrong moment would have the same effect.
+`UnicodeEncodeError` and the file is left at 0 bytes. Such a string can
+come from a directory name that is not valid UTF-8 (see Status). An
+interrupted process or a full disk at the wrong moment would have the same
+effect.
 Candidate fix: build and encode the full text first, write it to a
 temporary file in the same directory, then `os.replace` it over the
 config, so a failed write leaves the previous file intact. The
 format-preserving global-config writers use the same `write_text` pattern
 and could share the helper.
 
-**Status:** Deferred — the lone-surrogate trigger is not reachable in
-practice: `tomllib` rejects surrogate escapes and decodes files as UTF-8,
-so no parsed config can contain one, and the CLI paths tried in review
-(`project env set`, `project working-dir set`) reject such input before
-writing. What remains is the generic interrupted-write risk on a small
-file, which is real but rare. Worth doing as a hardening step alongside
-any other change to the config writers.
+**Status:** Deferred — the reachable trigger is narrow but real, so this is
+a config-loss bug and not only hardening:
 
-**Related:** `src/taurworks/project_internals.py` (`write_project_config`);
+- *Not reachable from a parsed config.* `tomllib` rejects surrogate escapes
+  and decodes files as UTF-8, so no value read from a config can contain a
+  lone surrogate.
+- *Reachable through `project working-dir set` on filesystems that allow
+  non-UTF-8 names* (typical Linux filesystems). A directory whose name
+  contains a byte such as `0xff` reaches Python as a surrogate-escaped
+  string (`"sub\udcff"`), whether passed as the argument or picked up from
+  the current directory. `relative_working_dir` only requires the target
+  to be an existing directory under the project root, so the name is
+  accepted, and `set_working_dir` then calls `write_project_config`, which
+  truncates the config and raises `UnicodeEncodeError`. Confirmed by
+  reading the code path and by calling `write_project_config` with that
+  value (file left at 0 bytes); not reproduced end to end, because the
+  macOS filesystem used for the check refuses to create such a directory.
+  `project env set` is not affected: environment names are validated first.
+- *Any interrupted write* (killed process, full disk) has the same effect.
+
+Worth a work item when the config writers are next touched, or sooner if
+Taurworks is used on Linux with non-UTF-8 directory names. A fix should
+also reject or escape values that cannot be encoded as UTF-8, with a clear
+error, before anything is written.
+
+**Related:** `src/taurworks/project_internals.py` (`write_project_config`,
+`set_working_dir`, `relative_working_dir`);
 `src/taurworks/global_config.py` (the preserving writers and
 `write_config`); the resolved entry "Project-config writer corrupts strings
 containing newlines" above.
