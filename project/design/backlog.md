@@ -363,3 +363,92 @@ or unparseable global config appears.
 writers); `src/taurworks/project_internals.py` (`_toml_quote`,
 `_toml_escape_char`); the resolved entry "Project-config writer corrupts
 strings containing newlines" above.
+
+---
+
+## Distinguish "Conda unavailable" from "environment missing"
+
+**Noted:** 2026-12-14, found by the independent pre-PR review of
+[PR #127](https://github.com/xenotaur/taurworks/pull/127)
+(`WI-PROJECTS-DETAILS-ENV-0001`) and reproduced there.
+
+**Idea:** `get_conda_environments` in `src/taurworks/manager.py` returns an
+empty set both when Conda has no environments and when `conda env list`
+could not be run at all (not on `PATH`, a non-zero exit, or a timeout); in
+the failure case it prints a `Warning: Could not fetch Conda environments`
+line first. Callers cannot tell the two apart, so
+`taurworks projects --details` prints `NAME (missing)` for every configured
+environment when the truthful answer is "unknown". The same helper backs
+the existence check in `create_conda_environment`, which therefore treats
+an unreachable Conda as "environment does not exist yet". Candidate fix:
+have the helper signal failure (return `None`, or raise a dedicated error
+that callers catch), show `NAME (unknown: conda unavailable)` in the
+listing, and decide explicitly what the create path should do.
+
+**Status:** Deferred — inherited behavior that
+`WI-PROJECTS-DETAILS-ENV-0001` deliberately left alone (its risk notes kept
+`get_conda_environments` as-is) and documented in `docs/reference/cli.md`
+instead. The warning line is printed, so the wrong `missing` is not silent,
+and nothing is modified on the strength of it in the listing. Worth doing
+if a user is misled by it, or when the create path's Conda handling is next
+touched.
+
+**Related:** `src/taurworks/manager.py` (`get_conda_environments`,
+`describe_conda_environment`, `list_projects`, `create_conda_environment`);
+`docs/reference/cli.md` (`taurworks projects`).
+
+---
+
+## Write the project config atomically
+
+**Noted:** 2026-12-14, from a nit in the independent pre-PR review of
+[PR #124](https://github.com/xenotaur/taurworks/pull/124)
+(`WI-CONFIG-WRITER-NEWLINE-0001`); reproduced again when this entry was
+written.
+
+**Idea:** `write_project_config` in `src/taurworks/project_internals.py`
+writes with `config_path.write_text(...)`, which truncates the existing
+`.taurworks/config.toml` before the new content is encoded and written. If
+anything fails after the truncation, the project is left with an empty or
+partial config. One reproducible trigger is a string containing a lone
+surrogate (for example `"x\ud800"`): `write_text` raises
+`UnicodeEncodeError` and the file is left at 0 bytes. Such a string can
+come from a directory name that is not valid UTF-8 (see Status). An
+interrupted process or a full disk at the wrong moment would have the same
+effect.
+Candidate fix: build and encode the full text first, write it to a
+temporary file in the same directory, then `os.replace` it over the
+config, so a failed write leaves the previous file intact. The
+format-preserving global-config writers use the same `write_text` pattern
+and could share the helper.
+
+**Status:** Deferred — the reachable trigger is narrow but real, so this is
+a config-loss bug and not only hardening:
+
+- *Not reachable from a parsed config.* `tomllib` rejects surrogate escapes
+  and decodes files as UTF-8, so no value read from a config can contain a
+  lone surrogate.
+- *Reachable through `project working-dir set` on filesystems that allow
+  non-UTF-8 names* (typical Linux filesystems). A directory whose name
+  contains a byte such as `0xff` reaches Python as a surrogate-escaped
+  string (`"sub\udcff"`), whether passed as the argument or picked up from
+  the current directory. `relative_working_dir` only requires the target
+  to be an existing directory under the project root, so the name is
+  accepted, and `set_working_dir` then calls `write_project_config`, which
+  truncates the config and raises `UnicodeEncodeError`. Confirmed by
+  reading the code path and by calling `write_project_config` with that
+  value (file left at 0 bytes); not reproduced end to end, because the
+  macOS filesystem used for the check refuses to create such a directory.
+  `project env set` is not affected: environment names are validated first.
+- *Any interrupted write* (killed process, full disk) has the same effect.
+
+Worth a work item when the config writers are next touched, or sooner if
+Taurworks is used on Linux with non-UTF-8 directory names. A fix should
+also reject or escape values that cannot be encoded as UTF-8, with a clear
+error, before anything is written.
+
+**Related:** `src/taurworks/project_internals.py` (`write_project_config`,
+`set_working_dir`, `relative_working_dir`);
+`src/taurworks/global_config.py` (the preserving writers and
+`write_config`); the resolved entry "Project-config writer corrupts strings
+containing newlines" above.
