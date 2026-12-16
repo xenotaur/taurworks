@@ -6,6 +6,8 @@ import re
 import tomllib
 from typing import Any
 
+from taurworks import atomic_write
+
 GLOBAL_CONFIG_SCHEMA_VERSION = 1
 BARE_TOML_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 TOML_TABLE_HEADER_PATTERN = re.compile(r"^\s*\[+\s*([^\[\]]+?)\s*\]+\s*(?:#.*)?$")
@@ -125,6 +127,16 @@ def _toml_lines(config: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _write_config_text(path: pathlib.Path, text: str) -> None:
+    """Atomically write global config text, creating its directory if needed."""
+    try:
+        data = atomic_write.encode_utf8(text)
+    except atomic_write.UnencodableTextError as error:
+        raise GlobalConfigError(f"global config not written: {error}") from error
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write.replace_file(path, data)
+
+
 def write_config(config: dict[str, Any], path: pathlib.Path | None = None) -> None:
     """Write user-global Taurworks config using the supported TOML shape."""
     resolved_path = path if path is not None else config_path().path
@@ -136,8 +148,7 @@ def write_config(config: dict[str, Any], path: pathlib.Path | None = None) -> No
         raise GlobalConfigError(
             f"config directory is a symlink and is not modified for safety: {resolved_path.parent}"
         )
-    resolved_path.parent.mkdir(parents=True, exist_ok=True)
-    resolved_path.write_text("\n".join(_toml_lines(config)) + "\n", encoding="utf-8")
+    _write_config_text(resolved_path, "\n".join(_toml_lines(config)) + "\n")
 
 
 def gather_config_where_diagnostics() -> dict[str, Any]:
@@ -442,8 +453,7 @@ def write_project_root_preserving_config(
     )
     updated_text = _set_project_root_in_toml(config_text, project_name, project_root)
     tomllib.loads(updated_text)
-    config_path_to_write.parent.mkdir(parents=True, exist_ok=True)
-    config_path_to_write.write_text(updated_text, encoding="utf-8")
+    _write_config_text(config_path_to_write, updated_text)
     return not parent_existed
 
 
@@ -461,8 +471,7 @@ def remove_project_preserving_config(
     )
     updated_text = _remove_project_table_from_toml(config_text, project_name)
     tomllib.loads(updated_text)
-    config_path_to_write.parent.mkdir(parents=True, exist_ok=True)
-    config_path_to_write.write_text(updated_text, encoding="utf-8")
+    _write_config_text(config_path_to_write, updated_text)
 
 
 def _write_workspace_root_preserving_config(
@@ -479,8 +488,7 @@ def _write_workspace_root_preserving_config(
     )
     updated_text = _set_workspace_root_in_toml(config_text, workspace_root)
     tomllib.loads(updated_text)
-    config_path_to_write.parent.mkdir(parents=True, exist_ok=True)
-    config_path_to_write.write_text(updated_text, encoding="utf-8")
+    _write_config_text(config_path_to_write, updated_text)
     return not parent_existed
 
 
@@ -662,8 +670,7 @@ def gather_config_legacy_sourcing_set_diagnostics(enabled: bool) -> dict[str, An
         )
         updated_text = _set_activation_legacy_sourcing_in_toml(config_text, enabled)
         tomllib.loads(updated_text)
-        resolved.path.parent.mkdir(parents=True, exist_ok=True)
-        resolved.path.write_text(updated_text, encoding="utf-8")
+        _write_config_text(resolved.path, updated_text)
     except (GlobalConfigError, OSError, tomllib.TOMLDecodeError) as error:
         return {
             "ok": False,
@@ -841,8 +848,7 @@ def write_trust_record_preserving_config(
         config_text, project_name, script_path, digest
     )
     tomllib.loads(updated_text)
-    config_path_to_write.parent.mkdir(parents=True, exist_ok=True)
-    config_path_to_write.write_text(updated_text, encoding="utf-8")
+    _write_config_text(config_path_to_write, updated_text)
 
 
 def remove_trust_record_preserving_config(
@@ -857,5 +863,4 @@ def remove_trust_record_preserving_config(
     )
     updated_text = _remove_trust_table_from_toml(config_text, project_name)
     tomllib.loads(updated_text)
-    config_path_to_write.parent.mkdir(parents=True, exist_ok=True)
-    config_path_to_write.write_text(updated_text, encoding="utf-8")
+    _write_config_text(config_path_to_write, updated_text)

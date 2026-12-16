@@ -422,30 +422,16 @@ config, so a failed write leaves the previous file intact. The
 format-preserving global-config writers use the same `write_text` pattern
 and could share the helper.
 
-**Status:** Deferred — the reachable trigger is narrow but real, so this is
-a config-loss bug and not only hardening:
-
-- *Not reachable from a parsed config.* `tomllib` rejects surrogate escapes
-  and decodes files as UTF-8, so no value read from a config can contain a
-  lone surrogate.
-- *Reachable through `project working-dir set` on filesystems that allow
-  non-UTF-8 names* (typical Linux filesystems). A directory whose name
-  contains a byte such as `0xff` reaches Python as a surrogate-escaped
-  string (`"sub\udcff"`), whether passed as the argument or picked up from
-  the current directory. `relative_working_dir` only requires the target
-  to be an existing directory under the project root, so the name is
-  accepted, and `set_working_dir` then calls `write_project_config`, which
-  truncates the config and raises `UnicodeEncodeError`. Confirmed by
-  reading the code path and by calling `write_project_config` with that
-  value (file left at 0 bytes); not reproduced end to end, because the
-  macOS filesystem used for the check refuses to create such a directory.
-  `project env set` is not affected: environment names are validated first.
-- *Any interrupted write* (killed process, full disk) has the same effect.
-
-Worth a work item when the config writers are next touched, or sooner if
-Taurworks is used on Linux with non-UTF-8 directory names. A fix should
-also reject or escape values that cannot be encoded as UTF-8, with a clear
-error, before anything is written.
+**Status:** Resolved by `WI-CONFIG-ATOMIC-WRITE-0001`. The global config was
+affected too: its preserving writers re-parse with `tomllib.loads`, which
+accepts a lone surrogate in a `str`, and then truncated the file in the same
+way. Every project and global config write now goes through
+`src/taurworks/atomic_write.py`, which encodes the text first, writes it to a
+temporary file in the same directory and renames it into place. A value that
+cannot be encoded as UTF-8 is refused with `ProjectConfigError` or
+`GlobalConfigError` before anything is written. Non-UTF-8 directory names
+therefore still cannot be stored, and a command can still fail while printing
+one.
 
 **Related:** `src/taurworks/project_internals.py` (`write_project_config`,
 `set_working_dir`, `relative_working_dir`);

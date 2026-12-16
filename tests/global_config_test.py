@@ -7,10 +7,114 @@ from unittest import mock
 
 from helpers import assert_same_path
 
+from taurworks import atomic_write
 from taurworks import global_config
 
 
 class GlobalConfigTest(unittest.TestCase):
+
+    def _global_writers(self, path, bad_path):
+        """Yield each global writer as (name, call); some store `bad_path`."""
+        config = {"schema_version": 1}
+        digest = "0" * 64
+        return [
+            (
+                "project_root",
+                lambda: global_config.write_project_root_preserving_config(
+                    path, config, "Alpha", bad_path
+                ),
+            ),
+            (
+                "workspace_root",
+                lambda: global_config._write_workspace_root_preserving_config(
+                    path, config, bad_path
+                ),
+            ),
+            (
+                "trust_record",
+                lambda: global_config.write_trust_record_preserving_config(
+                    path, config, "Alpha", bad_path, digest
+                ),
+            ),
+            (
+                "write_config",
+                lambda: global_config.write_config(
+                    {"workspace": {"root": str(bad_path)}}, path
+                ),
+            ),
+        ]
+
+    def test_global_writers_refuse_unencodable_path_untouched(self):
+        original = b'schema_version = 1\n\n[workspace]\nroot = "/ws"\n'
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = pathlib.Path(temp_dir) / "config.toml"
+            for name, write in self._global_writers(path, pathlib.Path("/sub\udcff")):
+                with self.subTest(writer=name):
+                    path.write_bytes(original)
+                    with self.assertRaises(global_config.GlobalConfigError) as context:
+                        write()
+                    self.assertTrue(str(context.exception).isascii())
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_refused_global_write_does_not_create_config_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = pathlib.Path(temp_dir) / "taurworks" / "config.toml"
+            with self.assertRaises(global_config.GlobalConfigError):
+                global_config.write_config({"root": "/sub\udcff"}, path)
+            self.assertFalse(path.parent.exists())
+
+    def test_global_writer_failure_keeps_previous_file(self):
+        original = (
+            b'schema_version = 1\n\n[projects.Alpha]\nroot = "/a"\n\n'
+            b'[trust.Alpha]\npath = "/a/s"\n'
+        )
+        config = {"schema_version": 1}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = pathlib.Path(temp_dir) / "taurworks" / "config.toml"
+            path.parent.mkdir()
+            writers = self._global_writers(path, pathlib.Path("/good")) + [
+                (
+                    "remove_project",
+                    lambda: global_config.remove_project_preserving_config(
+                        path, config, "Alpha"
+                    ),
+                ),
+                (
+                    "remove_trust_record",
+                    lambda: global_config.remove_trust_record_preserving_config(
+                        path, config, "Alpha"
+                    ),
+                ),
+            ]
+            for function in ("fsync", "replace"):
+                for name, write in writers:
+                    with self.subTest(failing=function, writer=name):
+                        path.write_bytes(original)
+                        with mock.patch.object(
+                            atomic_write.os, function, side_effect=OSError("failed")
+                        ):
+                            with self.assertRaises(OSError):
+                                write()
+                        self.assertEqual(path.read_bytes(), original)
+                        self.assertEqual(list(path.parent.iterdir()), [path])
+
+                with self.subTest(failing=function, writer="legacy_sourcing"):
+                    path.write_bytes(original)
+                    with (
+                        mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": temp_dir}),
+                        mock.patch.object(
+                            atomic_write.os, function, side_effect=OSError("failed")
+                        ),
+                    ):
+                        result = (
+                            global_config.gather_config_legacy_sourcing_set_diagnostics(
+                                True
+                            )
+                        )
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_config_path_uses_xdg_config_home(self):
         with tempfile.TemporaryDirectory() as temp_dir:
