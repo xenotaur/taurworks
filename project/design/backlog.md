@@ -438,3 +438,47 @@ one.
 `src/taurworks/global_config.py` (the preserving writers and
 `write_config`); the resolved entry "Project-config writer corrupts strings
 containing newlines" above.
+
+---
+
+## Handle non-UTF-8 paths without a traceback
+
+**Noted:** 2026-12-16, left open by
+[PR #130](https://github.com/xenotaur/taurworks/pull/130)
+(`WI-CONFIG-ATOMIC-WRITE-0001`), which made such paths safe for the config
+files but did not stop the commands from crashing.
+
+**Idea:** Typical Linux filesystems allow file names that are not valid
+UTF-8. Python represents each undecodable byte as a lone surrogate
+(`"sub\udcff"`), which cannot be encoded as UTF-8 again. Two crashes remain:
+
+- *Printing.* Commands print paths and user input as they are. Under a UTF-8
+  locale, `print` raises `UnicodeEncodeError`, so the user gets a traceback
+  instead of the result or the error message. Reproduced on macOS:
+  `LC_ALL=en_US.UTF-8 taurworks project working-dir set $'sub\xff'` crashes
+  while printing its refusal. Under `LC_ALL=C` the same command prints
+  normally. Any command that prints such a path is likely affected; only
+  this one was tried.
+- *Creating a project.* `_write_initial_project_config` in
+  `src/taurworks/manager.py` does not catch the `ProjectConfigError` now
+  raised for an unencodable value, and neither do its callers,
+  `create_project` and `refresh_project`. By then the project and repository
+  directories already exist, so they are left behind without a config. The
+  uncaught error was reproduced by calling the function with a faked name.
+  The full command was not, because macOS refuses to create the directory
+  and `create` stops earlier with an uncaught `OSError`.
+
+Candidate fix: for human-readable output, set the `backslashreplace` error
+handler on stdout and stderr in `cli.main`. `--shell` output needs separate
+care, because the shell evaluates it: an escaped path there would be a wrong
+path, so it should keep the original bytes or refuse. For `create`, reject an
+unencodable project name before creating any directory.
+
+**Status:** Deferred — neither crash damages an existing config, and such
+names are rare. Worth doing if a Linux user hits one, or when CLI output
+handling is next touched.
+
+**Related:** `src/taurworks/cli.py` (`main`); `src/taurworks/manager.py`
+(`create_project`, `refresh_project`, `_write_initial_project_config`);
+`src/taurworks/atomic_write.py`; the resolved entry "Write the project config
+atomically" above.
