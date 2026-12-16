@@ -2,10 +2,10 @@
 execution_id: 2026_12_16_05_27_42_WI_CONFIG_ATOMIC_WRITE_0001
 prompt_id: PROMPT(WI-CONFIG-ATOMIC-WRITE-0001:WI_CONFIG_ATOMIC_WRITE_0001)[2026-12-16T04:56:03+00:00]
 work_item: WI-CONFIG-ATOMIC-WRITE-0001
-status: in_progress
+status: landed
 rerun_of:
 pr: https://github.com/xenotaur/taurworks/pull/130
-commit:
+commit: 8ad7a3fead92ce50fdcac23b0822c9892d06cbee
 created_at: 2026-12-16T05:27:42+00:00
 agent: claude_app
 instruction_source: project/work_items/proposed/WI-CONFIG-ATOMIC-WRITE-0001.md
