@@ -9,6 +9,8 @@ import tomllib
 from collections.abc import Callable
 from typing import Any
 
+from taurworks import atomic_write
+
 PROJECT_SCHEMA_VERSION = 1
 BARE_TOML_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 ENVIRONMENT_VARIABLE_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -430,7 +432,11 @@ def write_project_config(project_root: pathlib.Path, config: dict[str, Any]) -> 
         raise ProjectConfigError(
             f"config path is a symlink and is not modified for safety: {config_path}"
         )
-    config_path.write_text("\n".join(_toml_lines(config)) + "\n", encoding="utf-8")
+    try:
+        data = atomic_write.encode_utf8("\n".join(_toml_lines(config)) + "\n")
+    except atomic_write.UnencodableTextError as error:
+        raise ProjectConfigError(f"project config not written: {error}") from error
+    atomic_write.replace_file(config_path, data)
 
 
 def ensure_minimal_project_config(
@@ -1023,8 +1029,12 @@ def scaffold_project_metadata(
     elif metadata_is_safe_directory:
         missing.append(f"config missing: {config_path}")
         config, _ = ensure_minimal_project_config(target_dir, {})
-        write_project_config(target_dir, config)
-        created.append(f"file: {config_path}")
+        try:
+            write_project_config(target_dir, config)
+            created.append(f"file: {config_path}")
+        except ProjectConfigError as error:
+            warnings.append(f"config file not created: {error}")
+            skipped.append(f"config file creation skipped: {config_path}")
     else:
         skipped.append(f"config file update skipped: {config_path}")
 

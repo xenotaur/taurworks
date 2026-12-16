@@ -1,7 +1,9 @@
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
+from taurworks import atomic_write
 from taurworks import project_internals
 
 
@@ -446,6 +448,75 @@ class ProjectInternalsTest(unittest.TestCase):
                     # Three keys, two table headers and two blank separators:
                     # the value never spills onto extra lines.
                     self.assertEqual(len(written_bytes.splitlines()), 7)
+
+    def _existing_project_config(self, temp_dir):
+        project_dir = pathlib.Path(temp_dir) / "proj"
+        (project_dir / ".taurworks").mkdir(parents=True)
+        project_internals.write_project_config(
+            project_dir, {"schema_version": 1, "project": {"name": "proj"}}
+        )
+        config_path = project_internals.project_config_path(project_dir)
+        return project_dir, config_path, config_path.read_bytes()
+
+    def test_write_project_config_refuses_unencodable_value_untouched(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_dir, config_path, before = self._existing_project_config(temp_dir)
+            with self.assertRaises(project_internals.ProjectConfigError) as context:
+                project_internals.write_project_config(
+                    project_dir,
+                    {"schema_version": 1, "paths": {"working_dir": "sub\udcff"}},
+                )
+            self.assertTrue(str(context.exception).isascii())
+            self.assertIn("working_dir", str(context.exception))
+            self.assertEqual(config_path.read_bytes(), before)
+            self.assertEqual(list(config_path.parent.iterdir()), [config_path])
+
+    def test_scaffold_reports_unencodable_project_name_as_warning(self):
+        # macOS cannot create such a directory, so the derived config is faked.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_dir = pathlib.Path(temp_dir) / "proj"
+            with mock.patch.object(
+                project_internals,
+                "ensure_minimal_project_config",
+                return_value=({"project": {"name": "proj\udcff"}}, []),
+            ):
+                result = project_internals.scaffold_project_metadata(project_dir)
+            self.assertIn("config file not created", result["warnings"][0])
+            self.assertFalse(
+                project_internals.project_config_path(project_dir).exists()
+            )
+
+    def test_set_working_dir_refuses_non_utf8_directory_name(self):
+        # macOS cannot create such a directory, so the validated path is faked.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_dir, config_path, before = self._existing_project_config(temp_dir)
+            with mock.patch.object(
+                project_internals,
+                "relative_working_dir",
+                return_value=pathlib.Path("sub\udcff"),
+            ):
+                with self.assertRaises(project_internals.ProjectConfigError):
+                    project_internals.set_working_dir(
+                        project_dir, project_dir, "sub\udcff"
+                    )
+            self.assertEqual(config_path.read_bytes(), before)
+
+    def test_write_project_config_failure_keeps_previous_file(self):
+        for function in ("fsync", "replace"):
+            with self.subTest(failing=function):
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    project_dir, config_path, before = self._existing_project_config(
+                        temp_dir
+                    )
+                    with mock.patch.object(
+                        atomic_write.os, function, side_effect=OSError("failed")
+                    ):
+                        with self.assertRaises(OSError):
+                            project_internals.write_project_config(
+                                project_dir, {"schema_version": 1}
+                            )
+                    self.assertEqual(config_path.read_bytes(), before)
+                    self.assertEqual(list(config_path.parent.iterdir()), [config_path])
 
     def test_write_project_config_escapes_control_characters(self):
         with tempfile.TemporaryDirectory() as temp_dir:
