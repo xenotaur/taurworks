@@ -2,10 +2,10 @@
 execution_id: 2026_12_15_19_51_21_WI_CONFIG_ATOMIC_WRITE_0001
 prompt_id: PROMPT(AD_HOC:WI_CONFIG_ATOMIC_WRITE_0001)[2026-12-15T16:42:51+00:00]
 work_item: AD_HOC
-status: in_progress
+status: landed
 rerun_of:
 pr: https://github.com/xenotaur/taurworks/pull/129
-commit:
+commit: aeb7ab448880533bc4e07ec8a6f43119245a91fe
 created_at: 2026-12-15T19:51:21+00:00
 agent: claude_app
 instruction_source: project/work_items/proposed/WI-CONFIG-ATOMIC-WRITE-0001.md
