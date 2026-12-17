@@ -65,7 +65,7 @@ Why there are three: [Concepts](docs/explanation/concepts.md).
 | Run a project's tests | `tw dev test` | [Run dev commands](docs/how-to/run-dev-commands.md) |
 | Activate when `tw` is broken | `tl NAME` | [Use `tl`](docs/how-to/use-tl-fallback.md) |
 | Convert an old `Admin/project-setup.source` project | `taurworks legacy migrate NAME` | [Migrate legacy projects](docs/how-to/migrate-legacy-projects.md) |
-| Update Taurworks | `scripts/install`, then `tw shell refresh` | [Install and update](docs/how-to/install-and-update.md) |
+| Update Taurworks | `git pull` in the checkout, then `scripts/install`, then `tw shell refresh` | [Install and update](docs/how-to/install-and-update.md) |
 | Fix an error | | [Troubleshooting](docs/how-to/troubleshooting.md) |
 
 ## Documentation
