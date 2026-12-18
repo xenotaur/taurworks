@@ -34,6 +34,7 @@ artifacts_expected:
 acceptance:
   - 'No taurworks command ends in a UnicodeEncodeError traceback because a path or argument is not valid UTF-8.'
   - 'project activate --shell emits the original bytes of such a path, so tw activate reaches the right directory.'
+  - 'root and working print the original bytes of such a path on stdout, so command substitution yields the right path.'
   - 'create and refresh with a project name that cannot be encoded exit non-zero with a clear error and create no directories.'
 ---
 
@@ -43,7 +44,8 @@ acceptance:
 Typical Linux filesystems allow file names that are not valid UTF-8. Taurworks
 crashes with a traceback when it prints one, and `create`/`refresh` do not
 handle the config writer's refusal of one. Make output safe for such names,
-keep `--shell` output exact, and reject such project names up front.
+keep output that other programs consume exact, and reject such project names
+up front.
 
 ## Problem / Context
 Python represents each undecodable byte of a file name as a lone surrogate
@@ -61,27 +63,36 @@ Python represents each undecodable byte of a file name as a lone surrogate
   reproduced by calling the function with a faked name. The full command was
   not, because macOS refuses to create such a directory.
 
-Decision recorded here: `project activate --shell` emits the original bytes of
-such a path. The shell helper captures that output and passes it to `eval`, so
-an escaped path would be a wrong path, and refusing would make a legitimate
-project impossible to activate. Human-readable output escapes the bad bytes
-instead.
+Decision recorded here: output that another program consumes emits the
+original bytes of such a path. An escaped path there would be a wrong path, and
+refusing would make a legitimate project unusable. There are two such outputs:
+
+- `project activate --shell`: the shell helper captures it and passes it to
+  `eval`.
+- `root` and `working`, with their `project root` and `project working`
+  forms: `docs/how-to/activate-projects.md` documents them for command
+  substitution, as in `cd "$(tw working ProjectName)"`.
+
+All other output is for reading and escapes the bad bytes instead.
 
 Prior art: no existing work item covers this; the standard library's
 `reconfigure(errors=...)` on text streams is sufficient. Demand: backlog entry
 "Handle non-UTF-8 paths without a traceback" in `project/design/backlog.md`.
 
 ## Scope
-Output streams set up in `cli.main`, the `project activate --shell` output
-path, and the name check in legacy `create` and `refresh`.
+Output streams set up in `cli.main`, the stdout of `project activate --shell`,
+`root` and `working`, and the name check in legacy `create` and `refresh`.
 
 ## Required Changes
 1. In `cli.main`, set stdout and stderr to the `backslashreplace` error
    handler, so an unencodable character prints as an escape such as `\udcff`.
    Do nothing when a stream has no `reconfigure` (for example a test double).
-2. For `project activate --shell`, use the `surrogateescape` error handler on
-   stdout instead, so the original bytes are written. Values are already
-   quoted with `shlex.quote`; confirm the quoting holds for such values.
+2. For `project activate --shell`, and for the successful path output of
+   `root`, `working`, `project root` and `project working`
+   (`_emit_project_path`), use the `surrogateescape` error handler on stdout
+   instead, so the original bytes are written. Their stderr stays on
+   `backslashreplace`. For `--shell`, values are already quoted with
+   `shlex.quote`; confirm the quoting holds for such values.
 3. In `create_project` and `refresh_project`, reject a project name that cannot
    be encoded as UTF-8 before any directory is created: a clear, printable
    message on stderr and a non-zero exit.
@@ -89,7 +100,8 @@ path, and the name check in legacy `create` and `refresh`.
    (for example `sys.stdout.write` in `_handle_shell_command`) and confirm they
    are covered by change 1.
 5. Tests: unit tests on all platforms using a surrogate string, for
-   human-readable output, `--shell` output bytes, and the name check. Add one
+   human-readable output, the stdout bytes of `--shell`, `root` and `working`,
+   and the name check. Add one
    end-to-end test that creates a real non-UTF-8 directory and is skipped where
    the filesystem refuses it (macOS), so it runs on the ubuntu CI job.
 6. Mark the backlog entry resolved with a pointer to this work item.
@@ -106,6 +118,8 @@ path, and the name check in legacy `create` and `refresh`.
   path or argument is not valid UTF-8.
 - `project activate --shell` emits the original bytes of such a path, so
   `tw activate` reaches the right directory.
+- `root` and `working` print the original bytes of such a path on stdout, so
+  command substitution yields the right path.
 - `create` and `refresh` with a project name that cannot be encoded exit
   non-zero with a clear error and create no directories.
 
@@ -125,3 +139,6 @@ path, and the name check in legacy `create` and `refresh`.
 - A real end-to-end check is possible only on Linux. Local runs on macOS
   exercise the simulated cases only.
 - Escaped output is for reading, not for copying back into a command.
+- Other commands that print a single path for diagnostics (`config where`,
+  `project where`, `dev where`) stay human-readable. If a script is found to
+  consume one, treat it like `root` and `working`.
