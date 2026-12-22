@@ -143,3 +143,8 @@ code "$(tw root ProjectName)"
 (falling back to the project root). Each prints exactly one absolute path on
 stdout, or nothing on stdout and a non-zero exit on failure. Quote the
 substitution so paths with spaces survive.
+
+A path that is not valid UTF-8 (possible on Linux) is printed byte for byte by
+these two commands, so the substitution still gives the real path. Other
+output is meant for reading: under a UTF-8 locale it shows such bytes as
+escapes like `\udcff`.

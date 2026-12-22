@@ -475,9 +475,15 @@ care, because the shell evaluates it: an escaped path there would be a wrong
 path, so it should keep the original bytes or refuse. For `create`, reject an
 unencodable project name before creating any directory.
 
-**Status:** Deferred — neither crash damages an existing config, and such
-names are rare. Worth doing if a Linux user hits one, or when CLI output
-handling is next touched.
+**Status:** Resolved by `WI-NON-UTF8-PATHS-0001`. `cli.main` sets a `strict`
+stdout or stderr to `backslashreplace`, so such a character prints as an
+escape (`\udcff`) instead of raising. A stream that already tolerates it, as
+under the C locale, is left alone. Output that another program consumes keeps the
+original bytes (`surrogateescape`): `project activate --shell`, and `root`
+and `working` with their `project` forms. Legacy `create` and `refresh` reject
+a project name that is not valid UTF-8 before creating any directory. The
+end-to-end tests need a filesystem that accepts such a name, so they run on
+Linux and are skipped on macOS.
 
 **Related:** `src/taurworks/cli.py` (`main`); `src/taurworks/manager.py`
 (`create_project`, `refresh_project`, `_write_initial_project_config`);

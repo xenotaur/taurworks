@@ -11,6 +11,54 @@ from taurworks import project_resolution
 from taurworks import setup_command
 from taurworks import shell_resources
 
+# A file name that is not valid UTF-8 reaches Python as a string holding lone
+# surrogates (one per undecodable byte), which a UTF-8 stream refuses to
+# encode. These two handlers decide what such a character becomes on output.
+_READABLE_OUTPUT_ERRORS = "backslashreplace"  # an escape such as \udcff
+_EXACT_OUTPUT_ERRORS = "surrogateescape"  # the original byte
+
+
+def _set_stream_error_handler(stream, errors):
+    """Set how `stream` encodes characters it cannot represent, if it can be set.
+
+    Streams without `reconfigure` (a `StringIO` under test, a replaced or
+    closed stream) are left alone.
+    """
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is None:
+        return
+    try:
+        reconfigure(errors=errors)
+    except (OSError, ValueError):
+        pass
+
+
+def _configure_output_streams():
+    """Make stdout and stderr escape unencodable characters, not crash on them.
+
+    Only a `strict` stream is changed. A stream that already tolerates such
+    characters keeps its handler: under the C locale, or when the user sets
+    one with `PYTHONIOENCODING`, Python already writes the original bytes.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if getattr(stream, "errors", None) == "strict":
+            _set_stream_error_handler(stream, _READABLE_OUTPUT_ERRORS)
+
+
+def _print_exact(text):
+    """Print output that another program consumes, keeping paths byte-exact.
+
+    Readable output escapes an undecodable byte; here that would turn a path
+    into a different path. The original bytes are written instead.
+    """
+    previous = getattr(sys.stdout, "errors", None)
+    _set_stream_error_handler(sys.stdout, _EXACT_OUTPUT_ERRORS)
+    try:
+        print(text)
+    finally:
+        if previous is not None:
+            _set_stream_error_handler(sys.stdout, previous)
+
 
 def _env_flag_truthy(value):
     """Interpret an environment variable value as a boolean flag.
@@ -94,7 +142,8 @@ def _emit_project_path(path_or_name: str, path_kind: str, command_name: str) -> 
         path_kind,
     )
     if diagnostics["ok"]:
-        print(diagnostics["path"])
+        # Documented for command substitution: `cd "$(tw working NAME)"`.
+        _print_exact(diagnostics["path"])
         return
 
     print(
@@ -251,7 +300,10 @@ def _handle_project_command(args):
             args.path_or_name
         )
         if args.shell:
-            print(project_resolution.format_project_activate_shell_output(diagnostics))
+            # The shell helper passes this output to `eval`.
+            _print_exact(
+                project_resolution.format_project_activate_shell_output(diagnostics)
+            )
         else:
             print(project_resolution.format_project_activate_print_output(diagnostics))
         if not diagnostics["ok"]:
@@ -343,6 +395,7 @@ def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
     argv = _normalize_help_alias(argv)
+    _configure_output_streams()
 
     parser = argparse.ArgumentParser(
         prog="taurworks", description="Manage taurworks projects."

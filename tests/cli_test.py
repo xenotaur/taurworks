@@ -1,3 +1,4 @@
+import io
 import os
 import pathlib
 import subprocess
@@ -8,6 +9,9 @@ import unittest
 from unittest import mock
 
 from helpers import assert_same_path, parse_cli_fields
+
+from taurworks import cli
+from taurworks import project_resolution
 
 
 def _subprocess_env(overrides: dict[str, str] | None = None) -> dict[str, str]:
@@ -3982,6 +3986,315 @@ class ReverseDiscoveryCliTest(unittest.TestCase):
         assert_same_path(
             self, parse_cli_fields(result.stdout)["project_root"], self.project
         )
+
+
+# A file name holding the byte 0xFF is not valid UTF-8. Python represents the
+# byte as the lone surrogate U+DCFF, which a strict UTF-8 stream cannot encode.
+NON_UTF8_NAME = "sub\udcff"
+NON_UTF8_PATH = "/x/sub\udcff"
+NON_UTF8_PATH_BYTES = b"/x/sub\xff"
+NON_UTF8_PATH_ESCAPED = b"/x/sub\\udcff"
+
+
+def _run_cli_bytes(
+    args: list[str],
+    cwd: pathlib.Path,
+    env_overrides: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run the CLI with strict UTF-8 output streams and capture raw bytes.
+
+    `utf-8:strict` is what a UTF-8 locale gives a process by default, and is
+    the setting under which an unencodable character used to raise.
+    """
+    overrides = {"PYTHONIOENCODING": "utf-8:strict"}
+    if env_overrides is not None:
+        overrides.update(env_overrides)
+    return subprocess.run(
+        [sys.executable, "-m", "taurworks.cli", *args],
+        cwd=cwd,
+        capture_output=True,
+        check=False,
+        timeout=10,
+        env=_subprocess_env(overrides),
+    )
+
+
+class _CapturedStreams:
+    """Replace stdout and stderr with strict UTF-8 text streams over bytes."""
+
+    def __init__(self, errors: str = "strict"):
+        self._errors = errors
+
+    def __enter__(self):
+        self._stdout_bytes = io.BytesIO()
+        self._stderr_bytes = io.BytesIO()
+        self.stdout = io.TextIOWrapper(
+            self._stdout_bytes, encoding="utf-8", errors=self._errors
+        )
+        self.stderr = io.TextIOWrapper(
+            self._stderr_bytes, encoding="utf-8", errors=self._errors
+        )
+        self._patches = [
+            mock.patch.object(sys, "stdout", self.stdout),
+            mock.patch.object(sys, "stderr", self.stderr),
+        ]
+        for patch in self._patches:
+            patch.start()
+        return self
+
+    def __exit__(self, *exc_info):
+        for patch in self._patches:
+            patch.stop()
+        return False
+
+    def stdout_bytes(self) -> bytes:
+        self.stdout.flush()
+        return self._stdout_bytes.getvalue()
+
+    def stderr_bytes(self) -> bytes:
+        self.stderr.flush()
+        return self._stderr_bytes.getvalue()
+
+
+class NonUtf8OutputCliTest(unittest.TestCase):
+    def test_strict_stream_refuses_the_test_path(self):
+        # Guards the tests below: without the CLI's handling, this is the crash.
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with self.assertRaises(UnicodeEncodeError):
+            stream.write(NON_UTF8_PATH)
+            stream.flush()
+
+    def test_root_and_working_print_original_bytes(self):
+        for argv in (
+            ["root", "x"],
+            ["working", "x"],
+            ["project", "root", "x"],
+            ["project", "working", "x"],
+        ):
+            with (
+                self.subTest(argv=argv),
+                mock.patch.object(
+                    project_resolution,
+                    "gather_project_path_diagnostics",
+                    return_value={"ok": True, "path": NON_UTF8_PATH},
+                ),
+                _CapturedStreams() as streams,
+            ):
+                cli.main(argv)
+                self.assertEqual(streams.stdout_bytes(), NON_UTF8_PATH_BYTES + b"\n")
+                # Later output on the same stream is readable again.
+                self.assertEqual(streams.stdout.errors, "backslashreplace")
+
+    def test_root_failure_message_is_escaped_on_stderr(self):
+        with (
+            mock.patch.object(
+                project_resolution,
+                "gather_project_path_diagnostics",
+                return_value={"ok": False},
+            ),
+            mock.patch.object(
+                project_resolution,
+                "format_project_path_error",
+                return_value=f"no project at {NON_UTF8_PATH}",
+            ),
+            _CapturedStreams() as streams,
+        ):
+            with self.assertRaises(SystemExit) as raised:
+                cli.main(["root", "x"])
+            self.assertEqual(raised.exception.code, 1)
+            self.assertEqual(streams.stdout_bytes(), b"")
+            self.assertEqual(
+                streams.stderr_bytes(),
+                b"no project at " + NON_UTF8_PATH_ESCAPED + b"\n",
+            )
+
+    def test_activate_shell_prints_original_bytes(self):
+        shell_text = f"TAURWORKS_ACTIVATION_WORKING_DIR='{NON_UTF8_PATH}'"
+        with (
+            mock.patch.object(
+                project_resolution,
+                "gather_project_activate_print_diagnostics",
+                return_value={"ok": True},
+            ),
+            mock.patch.object(
+                project_resolution,
+                "format_project_activate_shell_output",
+                return_value=shell_text,
+            ),
+            _CapturedStreams() as streams,
+        ):
+            cli.main(["project", "activate", "x", "--shell"])
+            self.assertEqual(
+                streams.stdout_bytes(),
+                b"TAURWORKS_ACTIVATION_WORKING_DIR='" + NON_UTF8_PATH_BYTES + b"'\n",
+            )
+
+    def test_activate_print_escapes_for_reading(self):
+        with (
+            mock.patch.object(
+                project_resolution,
+                "gather_project_activate_print_diagnostics",
+                return_value={"ok": True},
+            ),
+            mock.patch.object(
+                project_resolution,
+                "format_project_activate_print_output",
+                return_value=f"working_dir: {NON_UTF8_PATH}",
+            ),
+            _CapturedStreams() as streams,
+        ):
+            cli.main(["project", "activate", "x", "--print"])
+            self.assertEqual(
+                streams.stdout_bytes(),
+                b"working_dir: " + NON_UTF8_PATH_ESCAPED + b"\n",
+            )
+
+    def test_stream_that_already_tolerates_such_bytes_keeps_its_handler(self):
+        # The C locale and PYTHONIOENCODING=...:surrogateescape give streams
+        # that already write the original bytes; that must not get worse.
+        with (
+            mock.patch.object(
+                project_resolution,
+                "gather_project_activate_print_diagnostics",
+                return_value={"ok": True},
+            ),
+            mock.patch.object(
+                project_resolution,
+                "format_project_activate_print_output",
+                return_value=f"working_dir: {NON_UTF8_PATH}",
+            ),
+            mock.patch.object(
+                project_resolution,
+                "gather_project_path_diagnostics",
+                return_value={"ok": True, "path": NON_UTF8_PATH},
+            ),
+            _CapturedStreams(errors="surrogateescape") as streams,
+        ):
+            cli.main(["project", "activate", "x", "--print"])
+            cli.main(["root", "x"])
+            self.assertEqual(
+                streams.stdout_bytes(),
+                b"working_dir: "
+                + NON_UTF8_PATH_BYTES
+                + b"\n"
+                + NON_UTF8_PATH_BYTES
+                + b"\n",
+            )
+            self.assertEqual(streams.stdout.errors, "surrogateescape")
+            self.assertEqual(streams.stderr.errors, "surrogateescape")
+
+    def test_shell_quoting_holds_for_a_non_utf8_value(self):
+        import shlex
+
+        self.assertEqual(shlex.quote(NON_UTF8_PATH), f"'{NON_UTF8_PATH}'")
+
+    def test_streams_that_cannot_be_reconfigured_are_left_alone(self):
+        class Refusing:
+            def reconfigure(self, **kwargs):
+                raise ValueError("closed")
+
+        cli._set_stream_error_handler(io.StringIO(), "backslashreplace")
+        cli._set_stream_error_handler(Refusing(), "backslashreplace")
+        with (
+            mock.patch.object(sys, "stdout", io.StringIO()) as stdout,
+            mock.patch.object(
+                project_resolution,
+                "gather_project_path_diagnostics",
+                return_value={"ok": True, "path": "/x/plain"},
+            ),
+        ):
+            cli.main(["root", "x"])
+            self.assertEqual(stdout.getvalue(), "/x/plain\n")
+
+    def test_command_printing_a_non_utf8_argument_does_not_crash(self):
+        # The reproduction from the backlog entry: the refusal names the
+        # argument, and printing it used to raise UnicodeEncodeError.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_root = pathlib.Path(temp_dir) / "P"
+            (project_root / ".taurworks").mkdir(parents=True)
+            (project_root / ".taurworks" / "config.toml").write_text(
+                'schema_version = 1\n\n[project]\nname = "P"\n', encoding="utf-8"
+            )
+            result = _run_cli_bytes(
+                ["project", "working-dir", "set", NON_UTF8_NAME], project_root
+            )
+        output = result.stdout + result.stderr
+        self.assertNotIn(b"Traceback", output)
+        self.assertNotIn(b"UnicodeEncodeError", output)
+        self.assertEqual(result.returncode, 1, output)
+        self.assertIn(b"sub\\udcff", output)
+
+    def test_legacy_create_and_refresh_reject_a_non_utf8_name(self):
+        for command in ("create", "refresh"):
+            with self.subTest(command), tempfile.TemporaryDirectory() as temp_dir:
+                workspace = pathlib.Path(temp_dir) / "ws"
+                result = _run_cli_bytes(
+                    [command, "bad\udcff"],
+                    pathlib.Path(temp_dir),
+                    {"TAURWORKS_WORKSPACE": str(workspace)},
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertNotIn(b"Traceback", result.stderr)
+                self.assertIn(b"'bad\\udcff' is not valid UTF-8", result.stderr)
+                self.assertIn(b"Nothing was created", result.stderr)
+                # Not even the workspace directory was made.
+                self.assertFalse(workspace.exists())
+
+
+class NonUtf8PathEndToEndTest(unittest.TestCase):
+    """Runs only where the filesystem accepts a non-UTF-8 name (not macOS)."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp_dir = pathlib.Path(temp.name)
+        base = os.fsencode(os.path.realpath(temp.name))
+        self.root_bytes = os.path.join(base, b"proj\xff")
+        try:
+            os.mkdir(self.root_bytes)
+        except OSError as error:
+            self.skipTest(f"filesystem refuses a non-UTF-8 directory name: {error}")
+        metadata = os.path.join(self.root_bytes, b".taurworks")
+        os.mkdir(metadata)
+        with open(os.path.join(metadata, b"config.toml"), "w", encoding="utf-8") as f:
+            f.write('schema_version = 1\n\n[project]\nname = "P"\n')
+        self.root_arg = os.fsdecode(self.root_bytes)
+
+    def test_root_and_working_print_the_real_path(self):
+        for command in ("root", "working"):
+            with self.subTest(command):
+                result = _run_cli_bytes([command, self.root_arg], self.temp_dir)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, self.root_bytes + b"\n")
+
+    def test_activate_print_is_readable_and_does_not_crash(self):
+        result = _run_cli_bytes(
+            ["project", "activate", self.root_arg, "--print"], self.temp_dir
+        )
+        self.assertNotIn(b"Traceback", result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"proj\\udcff", result.stdout)
+        self.assertNotIn(b"proj\xff", result.stdout)
+
+    def test_activate_shell_output_leads_the_shell_to_the_real_directory(self):
+        result = _run_cli_bytes(
+            ["project", "activate", self.root_arg, "--shell"], self.temp_dir
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(self.root_bytes, result.stdout)
+        self.assertNotIn(b"\\udcff", result.stdout)
+        script = (
+            b'eval "$(cat)" && ' b'cd "$TAURWORKS_ACTIVATION_WORKING_DIR" && pwd -P'
+        )
+        shell = subprocess.run(
+            ["bash", "-c", script],
+            input=result.stdout,
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+        self.assertEqual(shell.returncode, 0, shell.stderr)
+        self.assertEqual(shell.stdout, self.root_bytes + b"\n")
 
 
 if __name__ == "__main__":
