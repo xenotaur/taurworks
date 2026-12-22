@@ -2,10 +2,10 @@
 id: WI-NON-UTF8-PATHS-0001
 title: 'Handle non-UTF-8 paths without a traceback'
 type: deliverable
-status: proposed
+status: resolved
 blocked: false
 blocked_reason: null
-resolution: null
+resolution: "Implemented and merged in PR #135 (commit ed3bbea): strict output streams escape non-UTF-8 paths instead of raising, root/working/--shell print them byte for byte, and create/refresh refuse a non-UTF-8 project name before writing anything."
 related_focus:
   - FOCUS-CURRENT
 related_roadmap:

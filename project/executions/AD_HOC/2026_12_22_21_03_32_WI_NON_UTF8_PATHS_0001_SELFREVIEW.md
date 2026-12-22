@@ -2,10 +2,10 @@
 execution_id: 2026_12_22_21_03_32_WI_NON_UTF8_PATHS_0001_SELFREVIEW
 prompt_id: PROMPT(AD_HOC:WI_NON_UTF8_PATHS_0001_SELFREVIEW)[2026-12-22T21:03:32+00:00]
 work_item: AD_HOC
-status: in_progress
+status: landed
 rerun_of: 2026_12_22_21_03_32_WI_NON_UTF8_PATHS_0001
 pr: https://github.com/xenotaur/taurworks/pull/135
-commit:
+commit: ed3bbeae43977fbb1da3cb1068d5d86a76c130b3
 created_at: 2026-12-22T21:03:32+00:00
 agent: claude_app
 instruction_source: project/work_items/proposed/WI-NON-UTF8-PATHS-0001.md
