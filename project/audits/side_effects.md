@@ -169,8 +169,8 @@ Assessment:
 - Namespaced `taurworks project list` lists configured workspace children and
   registered project entries. It reads config and inspects directories but does
   not write files or run scripts. Legacy `taurworks projects --details` also
-  calls `conda env list` to display whether similarly named Conda environments
-  exist.
+  calls `conda env list` to display whether each project's configured Conda
+  environment exists.
 
 Recommendation:
 

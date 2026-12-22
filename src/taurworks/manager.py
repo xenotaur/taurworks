@@ -19,6 +19,18 @@ PROJECT_SOURCE_REGISTERED = "registered"
 PROJECT_SOURCE_WORKSPACE = "workspace"
 PROJECT_SOURCE_CURRENT = "current"
 CONDA_ENV_LIST_TIMEOUT_SECONDS = 2
+# Creating an environment is refused when the listing fails, so that check
+# waits far longer than the read-only project listing does: a cold
+# `conda env list` can take several seconds.
+CONDA_ENV_LIST_CREATE_TIMEOUT_SECONDS = 30
+
+
+class CondaUnavailableError(Exception):
+    """Raised when the list of Conda environments could not be fetched.
+
+    "Could not ask Conda" is a different answer from "Conda has no such
+    environment"; callers must not treat one as the other.
+    """
 
 
 def configured_workspace_path() -> pathlib.Path | None:
@@ -49,15 +61,20 @@ def workspace_path():
     ).expanduser()
 
 
-def get_conda_environments():
-    """Returns a set of existing Conda environment names."""
+def get_conda_environments(timeout=CONDA_ENV_LIST_TIMEOUT_SECONDS):
+    """Return the set of existing Conda environment names.
+
+    Raises CondaUnavailableError when `conda env list` cannot be run, exits
+    non-zero, or times out. An empty set therefore always means Conda
+    answered and reported no environments.
+    """
     try:
         result = subprocess.run(
             ["conda", "env", "list"],
             capture_output=True,
             text=True,
             check=True,
-            timeout=CONDA_ENV_LIST_TIMEOUT_SECONDS,
+            timeout=timeout,
         )
         envs = set()
         for line in result.stdout.split("\n"):
@@ -66,22 +83,31 @@ def get_conda_environments():
                 # Conda paths might appear
                 envs.add(os.path.basename(env_name))
         return envs
-    except subprocess.TimeoutExpired:
-        print(
-            "Warning: Could not fetch Conda environments: "
-            f"`conda env list` timed out after {CONDA_ENV_LIST_TIMEOUT_SECONDS} seconds"
-        )
-        return set()
+    except subprocess.TimeoutExpired as e:
+        raise CondaUnavailableError(
+            f"`conda env list` timed out after {timeout} seconds"
+        ) from e
+    except subprocess.CalledProcessError as e:
+        reason = f"`conda env list` exited with status {e.returncode}"
+        stderr_lines = (e.stderr or "").strip().splitlines()
+        if stderr_lines:
+            reason += f": {stderr_lines[-1].strip()}"
+        raise CondaUnavailableError(reason) from e
     except Exception as e:
-        print(f"Warning: Could not fetch Conda environments: {e}")
-        return set()
+        raise CondaUnavailableError(str(e)) from e
 
 
 def create_conda_environment(
     env_name, python_version="3.11", packages=None, env_file=None, debug=False
 ):
-    """Creates a Conda environment if it does not exist."""
-    if env_name in get_conda_environments():
+    """Creates a Conda environment if it does not exist.
+
+    Raises CondaUnavailableError, before running any Conda command that
+    creates an environment, when the existing environments cannot be listed.
+    """
+    if env_name in get_conda_environments(
+        timeout=CONDA_ENV_LIST_CREATE_TIMEOUT_SECONDS
+    ):
         if debug:
             print(f"✔ Conda environment {env_name} already exists.")
         return
@@ -198,9 +224,18 @@ def refresh_project(
 
     # Ensure Conda environment exists, only when explicitly requested
     if create_env:
-        create_conda_environment(
-            env_name, python_version, packages, env_file, debug=debug
-        )
+        try:
+            create_conda_environment(
+                env_name, python_version, packages, env_file, debug=debug
+            )
+        except CondaUnavailableError as e:
+            print(
+                f"❌ Error: Could not check for Conda environment '{env_name}': "
+                f"{str(e).rstrip('.')}. No environment was created. "
+                "Check that `conda` works, then run the command again.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
     elif debug:
         print(
             "Skipping Conda environment creation " "(pass --create-env to create one)."
@@ -580,13 +615,18 @@ def configured_conda_environment(project_dir) -> tuple[str | None, str | None]:
 
 
 def describe_conda_environment(
-    name: str | None, error: str | None, conda_envs: set[str]
+    name: str | None, error: str | None, conda_envs: set[str] | None
 ) -> str:
-    """Describe a project's configured Conda environment for the detail listing."""
+    """Describe a project's configured Conda environment for the detail listing.
+
+    `conda_envs` is None when the Conda environments could not be listed.
+    """
     if error is not None:
         return f"invalid config ({error})"
     if name is None:
         return "none configured"
+    if conda_envs is None:
+        return f"{name} (unknown: conda unavailable)"
     return f"{name} ({'exists' if name in conda_envs else 'missing'})"
 
 
@@ -598,7 +638,7 @@ def list_projects(show_details=False):
         return
 
     configured_environments: dict[int, tuple[str | None, str | None]] = {}
-    conda_envs: set[str] = set()
+    conda_envs: set[str] | None = set()
     if show_details:
         for index, project in enumerate(projects):
             configured_environments[index] = configured_conda_environment(
@@ -607,7 +647,11 @@ def list_projects(show_details=False):
         # `conda env list` is only worth running when some listed project
         # actually names an environment to look up.
         if any(name is not None for name, _ in configured_environments.values()):
-            conda_envs = get_conda_environments()
+            try:
+                conda_envs = get_conda_environments()
+            except CondaUnavailableError as e:
+                print(f"Warning: Could not fetch Conda environments: {e}")
+                conda_envs = None
     name_width = max(len(str(project["name"])) for project in projects)
     status_width = max(len(str(project["status"])) for project in projects)
 
