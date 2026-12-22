@@ -809,5 +809,34 @@ class ReverseDiscoveryTest(unittest.TestCase):
         self.assertEqual(project_internals.DiscoverySource.NONE, discovery.source)
 
 
+class NonUtf8ProjectNameTest(unittest.TestCase):
+    def test_create_and_refresh_reject_name_before_creating_anything(self):
+        for function in (manager.create_project, manager.refresh_project):
+            with (
+                self.subTest(function.__name__),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
+                workspace = os.path.join(temp_dir, "ws")
+                with (
+                    unittest.mock.patch.object(
+                        manager, "TAURWORKS_WORKSPACE", workspace
+                    ),
+                    unittest.mock.patch.object(manager.subprocess, "run") as run_mock,
+                    contextlib.redirect_stderr(io.StringIO()) as stderr,
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    function("bad\udcff", create_env=True)
+                self.assertEqual(raised.exception.code, 1)
+                # The message itself must be printable anywhere.
+                stderr.getvalue().encode("utf-8")
+                self.assertIn("'bad\\udcff' is not valid UTF-8", stderr.getvalue())
+                self.assertIn("Nothing was created", stderr.getvalue())
+                self.assertFalse(os.path.exists(workspace))
+                run_mock.assert_not_called()
+
+    def test_ordinary_non_ascii_name_is_accepted(self):
+        manager._require_encodable_project_name("Projet-é-日本")
+
+
 if __name__ == "__main__":
     unittest.main()

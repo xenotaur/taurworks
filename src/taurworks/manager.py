@@ -139,6 +139,23 @@ def create_conda_environment(
         subprocess.run(conda_cmd, check=True)
 
 
+def _require_encodable_project_name(project_name):
+    """Exit with an error when a project name cannot be stored in a config.
+
+    A name that is not valid UTF-8 cannot be written to `config.toml`, so it
+    is refused before any directory is created for it.
+    """
+    try:
+        project_name.encode("utf-8")
+    except UnicodeEncodeError:
+        print(
+            f"❌ Error: Project name {ascii(project_name)} is not valid UTF-8, "
+            "so it cannot be recorded in a project config. Nothing was created.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
 def camel_to_snake(name):
     """Convert CamelCase to snake_case."""
     return re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower()
@@ -201,6 +218,7 @@ def refresh_project(
     debug=False,
 ):
     """Ensures a project is correctly set up."""
+    _require_encodable_project_name(project_name)
     project_dir = os.path.join(TAURWORKS_WORKSPACE, project_name)
     admin_dir = os.path.join(project_dir, ".taurworks")
     repo_name = camel_to_snake(project_name)
@@ -706,6 +724,7 @@ def create_project(
     debug=False,
 ):
     """Creates a new project with the predefined structure."""
+    _require_encodable_project_name(project_name)
     project_dir = os.path.join(TAURWORKS_WORKSPACE, project_name)
 
     # Check if the project already exists
