@@ -121,7 +121,8 @@ directory. Two things to know about the detailed listing:
 
 - Its `Conda Env` line reports the environment the project is configured
   to activate and whether Conda has it: `NAME (exists)` or
-  `NAME (missing)`. A project with no configured environment shows
+  `NAME (missing)`, or `NAME (unknown: conda unavailable)` when
+  `conda env list` could not be run. A project with no configured environment shows
   `none configured`, even if a Conda environment happens to share the
   project's name; set one with `taurworks project env set`. A config that
   cannot be read shows `invalid config (...)` with the reason.

@@ -371,14 +371,21 @@ entries, each with a status (`initialized`, `workspace-only`, `legacy-admin`)
 and source. `--details` adds paths, config and working-directory state, a
 file count and total size (computed by walking each project's directory tree
 recursively), and a `Conda Env` line for the environment the project
-configures in `[activation.environment]`: `NAME (exists)` or
-`NAME (missing)`, `none configured` when the project has no config or
-configures no environment, or `invalid config (...)` when the config cannot
-be read or its environment table is invalid. `conda env list` is run only
-when at least one listed project configures an environment; if `conda`
-cannot be run, a warning is printed and every configured environment is
-shown as `missing`. A Conda environment that merely shares the project's
-name is not considered.
+configures in `[activation.environment]`:
+
+- `NAME (exists)` or `NAME (missing)`, as reported by Conda.
+- `NAME (unknown: conda unavailable)` when `conda env list` cannot be run,
+  fails, or times out. One warning is printed, and every configured
+  environment is shown this way; `missing` always means Conda answered and
+  has no such environment.
+- `none configured` when the project has no config or configures no
+  environment.
+- `invalid config (...)` when the config cannot be read or its environment
+  table is invalid.
+
+`conda env list` is run only when at least one listed project configures an
+environment. A Conda environment that merely shares the project's name is
+not considered.
 
 **Writes:** nothing.
 
@@ -418,6 +425,14 @@ environment.
 Ensures a project layout exists for `PROJECT_NAME`, creating whatever is
 missing. Existing config values are not overwritten. Options and location as
 for `taurworks create`.
+
+With `--create-env`, `refresh` first runs `conda env list` to see whether
+the environment already exists, waiting up to 30 seconds for it. If that
+cannot be run, fails, or times out, `refresh` prints an error and exits
+non-zero without creating an environment, because it cannot tell whether one
+is already there. The project directory and its `.taurworks` directory, made
+before that step, are left in place; the working directory and config are
+not written.
 
 The layout is not quite the one `taurworks create` makes: `refresh` names
 the working directory in snake case (`my_project` for `MyProject`), while

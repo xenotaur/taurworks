@@ -385,13 +385,14 @@ have the helper signal failure (return `None`, or raise a dedicated error
 that callers catch), show `NAME (unknown: conda unavailable)` in the
 listing, and decide explicitly what the create path should do.
 
-**Status:** Deferred — inherited behavior that
-`WI-PROJECTS-DETAILS-ENV-0001` deliberately left alone (its risk notes kept
-`get_conda_environments` as-is) and documented in `docs/reference/cli.md`
-instead. The warning line is printed, so the wrong `missing` is not silent,
-and nothing is modified on the strength of it in the listing. Worth doing
-if a user is misled by it, or when the create path's Conda handling is next
-touched.
+**Status:** Resolved by `WI-CONDA-UNAVAILABLE-0001`. `get_conda_environments`
+now raises `CondaUnavailableError` when `conda env list` cannot be run, fails,
+or times out, so an empty set always means Conda answered. The detail listing
+prints one warning and shows `NAME (unknown: conda unavailable)`.
+`taurworks refresh --create-env` prints an error and exits non-zero without
+running any `conda create` command; its existence check waits up to 30
+seconds, not the listing's 2. `taurworks create` was not changed: it
+runs `conda create` through its own inline code and never called this helper.
 
 **Related:** `src/taurworks/manager.py` (`get_conda_environments`,
 `describe_conda_environment`, `list_projects`, `create_conda_environment`);

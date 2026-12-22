@@ -155,22 +155,187 @@ class ManagerModuleTest(unittest.TestCase):
         self.assertEqual(count, 2)
         self.assertGreaterEqual(size, 3)
 
-    def test_get_conda_environments_returns_empty_set_on_timeout(self):
-        stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            with unittest.mock.patch.object(
-                manager.subprocess,
-                "run",
-                side_effect=subprocess.TimeoutExpired(["conda", "env", "list"], 2),
-            ) as run_mock:
-                envs = manager.get_conda_environments()
-
-        self.assertEqual(envs, set())
-        self.assertIn(
-            "Warning: Could not fetch Conda environments: "
+    # Each way `conda env list` can fail, with text its message must contain.
+    CONDA_FAILURES = (
+        (
+            "timeout",
+            subprocess.TimeoutExpired(["conda", "env", "list"], 2),
             "`conda env list` timed out after 2 seconds",
-            stdout.getvalue(),
+        ),
+        (
+            "not found",
+            FileNotFoundError(2, "No such file or directory", "conda"),
+            "No such file or directory",
+        ),
+        (
+            "non-zero exit",
+            subprocess.CalledProcessError(
+                1, ["conda", "env", "list"], stderr="noise\nCondaError: broken\n"
+            ),
+            "`conda env list` exited with status 1: CondaError: broken",
+        ),
+    )
+
+    def test_get_conda_environments_reports_exit_status_without_stderr(self):
+        failure = subprocess.CalledProcessError(3, ["conda", "env", "list"])
+        with (
+            unittest.mock.patch.object(manager.subprocess, "run", side_effect=failure),
+            self.assertRaises(manager.CondaUnavailableError) as raised,
+        ):
+            manager.get_conda_environments()
+        self.assertEqual(str(raised.exception), "`conda env list` exited with status 3")
+
+    def test_get_conda_environments_timeout_message_uses_given_timeout(self):
+        failure = subprocess.TimeoutExpired(["conda", "env", "list"], 30)
+        with (
+            unittest.mock.patch.object(
+                manager.subprocess, "run", side_effect=failure
+            ) as run_mock,
+            self.assertRaises(manager.CondaUnavailableError) as raised,
+        ):
+            manager.get_conda_environments(timeout=30)
+        self.assertIn("timed out after 30 seconds", str(raised.exception))
+        self.assertEqual(run_mock.call_args.kwargs["timeout"], 30)
+
+    def test_get_conda_environments_parses_names(self):
+        result = unittest.mock.Mock(
+            stdout=(
+                "# conda environments:\n#\n"
+                "base                 * /opt/conda\n"
+                "alpha-env              /opt/conda/envs/alpha-env\n\n"
+            )
         )
+        with unittest.mock.patch.object(manager.subprocess, "run", return_value=result):
+            self.assertEqual(manager.get_conda_environments(), {"base", "alpha-env"})
+
+    def test_get_conda_environments_empty_set_means_no_environments(self):
+        result = unittest.mock.Mock(stdout="# conda environments:\n#\n")
+        with unittest.mock.patch.object(manager.subprocess, "run", return_value=result):
+            self.assertEqual(manager.get_conda_environments(), set())
+
+    def test_get_conda_environments_raises_when_conda_cannot_be_queried(self):
+        for label, failure, expected in self.CONDA_FAILURES:
+            with self.subTest(label):
+                stdout = io.StringIO()
+                with (
+                    contextlib.redirect_stdout(stdout),
+                    unittest.mock.patch.object(
+                        manager.subprocess, "run", side_effect=failure
+                    ),
+                    self.assertRaises(manager.CondaUnavailableError) as raised,
+                ):
+                    manager.get_conda_environments()
+                self.assertIn(expected, str(raised.exception))
+                # Reporting is the caller's job.
+                self.assertEqual(stdout.getvalue(), "")
+
+    def test_list_projects_details_reports_unknown_when_conda_unavailable(self):
+        for label, failure, expected in self.CONDA_FAILURES:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp_dir:
+                self._write_project(
+                    temp_dir, "Alpha", self._environment_config("Alpha", "alpha-env")
+                )
+                self._write_project(
+                    temp_dir, "Beta", self._environment_config("Beta", "beta-env")
+                )
+                self._write_project(temp_dir, "Bare")
+                with (
+                    unittest.mock.patch.object(
+                        manager,
+                        "workspace_path",
+                        return_value=pathlib.Path(temp_dir),
+                    ),
+                    unittest.mock.patch.object(
+                        manager, "_registered_projects_from_config", return_value=[]
+                    ),
+                    unittest.mock.patch.object(
+                        manager.subprocess, "run", side_effect=failure
+                    ),
+                    contextlib.redirect_stdout(io.StringIO()) as stdout,
+                ):
+                    manager.list_projects(show_details=True)
+                output = stdout.getvalue()
+                self.assertIn(
+                    "Conda Env: alpha-env (unknown: conda unavailable)", output
+                )
+                self.assertIn(
+                    "Conda Env: beta-env (unknown: conda unavailable)", output
+                )
+                self.assertIn("Conda Env: none configured", output)
+                self.assertNotIn("(missing)", output)
+                self.assertNotIn("(exists)", output)
+                # One warning, however many projects name an environment.
+                self.assertEqual(
+                    output.count("Warning: Could not fetch Conda environments: "),
+                    1,
+                )
+                self.assertIn(expected, output)
+
+    def test_refresh_project_create_env_stops_when_conda_unavailable(self):
+        for label, failure, expected in self.CONDA_FAILURES:
+            if label == "timeout":
+                # The create path waits longer than the listing does.
+                failure = subprocess.TimeoutExpired(
+                    ["conda", "env", "list"],
+                    manager.CONDA_ENV_LIST_CREATE_TIMEOUT_SECONDS,
+                )
+                expected = "`conda env list` timed out after 30 seconds"
+            for env_file in (None, "environment.yml"):
+                self._check_refresh_create_env_stops(label, failure, expected, env_file)
+
+    def _check_refresh_create_env_stops(self, label, failure, expected, env_file):
+        with (
+            self.subTest(label, env_file=env_file),
+            tempfile.TemporaryDirectory() as temp_dir,
+        ):
+            with (
+                unittest.mock.patch.object(manager, "TAURWORKS_WORKSPACE", temp_dir),
+                unittest.mock.patch.object(
+                    manager.subprocess, "run", side_effect=failure
+                ) as run_mock,
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+                self.assertRaises(SystemExit) as raised,
+            ):
+                manager.refresh_project("Alpha", create_env=True, env_file=env_file)
+            self.assertEqual(raised.exception.code, 1)
+            self.assertEqual(
+                run_mock.call_args.kwargs["timeout"],
+                manager.CONDA_ENV_LIST_CREATE_TIMEOUT_SECONDS,
+            )
+            # Only the listing was attempted; nothing tried to create.
+            self.assertEqual(
+                [call.args[0] for call in run_mock.call_args_list],
+                [["conda", "env", "list"]],
+            )
+            self.assertIn(
+                "Could not check for Conda environment 'Alpha'",
+                stderr.getvalue(),
+            )
+            self.assertIn(expected, stderr.getvalue())
+            self.assertIn("No environment was created", stderr.getvalue())
+            self.assertNotIn("is fully set up", stdout.getvalue())
+
+    def test_refresh_project_create_env_skips_existing_environment(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                unittest.mock.patch.object(manager, "TAURWORKS_WORKSPACE", temp_dir),
+                unittest.mock.patch.object(
+                    manager, "get_conda_environments", return_value={"Alpha"}
+                ),
+                unittest.mock.patch.object(manager.subprocess, "run") as run_mock,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                manager.refresh_project("Alpha", create_env=True)
+        run_mock.assert_not_called()
+
+    def test_get_conda_environments_runs_conda_env_list_with_timeout(self):
+        with unittest.mock.patch.object(
+            manager.subprocess,
+            "run",
+            return_value=unittest.mock.Mock(stdout=""),
+        ) as run_mock:
+            manager.get_conda_environments()
         run_mock.assert_called_once_with(
             ["conda", "env", "list"],
             capture_output=True,
