@@ -2,10 +2,10 @@
 id: WI-CONDA-UNAVAILABLE-0001
 title: 'Report "Conda unavailable" instead of "environment missing"'
 type: deliverable
-status: proposed
+status: resolved
 blocked: false
 blocked_reason: null
-resolution: null
+resolution: "Implemented and merged in PR #134 (commit 0c3c756): get_conda_environments raises CondaUnavailableError, the detail listing shows unknown instead of missing, and refresh --create-env stops without creating an environment."
 related_focus:
   - FOCUS-CURRENT
 related_roadmap:

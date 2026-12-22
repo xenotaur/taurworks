@@ -2,10 +2,10 @@
 execution_id: 2026_12_22_08_19_29_WI_CONDA_UNAVAILABLE_0001_SELFREVIEW
 prompt_id: PROMPT(AD_HOC:WI_CONDA_UNAVAILABLE_0001_SELFREVIEW)[2026-12-22T08:19:29+00:00]
 work_item: AD_HOC
-status: in_progress
+status: landed
 rerun_of: 2026_12_22_08_19_29_WI_CONDA_UNAVAILABLE_0001
 pr: https://github.com/xenotaur/taurworks/pull/134
-commit:
+commit: 0c3c756c95c1fe283c7f25373277b0e0cae7ad51
 created_at: 2026-12-22T08:19:29+00:00
 agent: claude_app
 instruction_source: project/work_items/proposed/WI-CONDA-UNAVAILABLE-0001.md
