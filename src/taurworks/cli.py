@@ -13,9 +13,8 @@ from taurworks import shell_resources
 
 # A file name that is not valid UTF-8 reaches Python as a string holding lone
 # surrogates (one per undecodable byte), which a UTF-8 stream refuses to
-# encode. These two handlers decide what such a character becomes on output.
-_READABLE_OUTPUT_ERRORS = "backslashreplace"  # an escape such as \udcff
-_EXACT_OUTPUT_ERRORS = "surrogateescape"  # the original byte
+# encode. Readable output shows such a character as an escape like \udcff.
+_READABLE_OUTPUT_ERRORS = "backslashreplace"
 
 
 def _set_stream_error_handler(stream, errors):
@@ -48,16 +47,25 @@ def _configure_output_streams():
 def _print_exact(text):
     """Print output that another program consumes, keeping paths byte-exact.
 
-    Readable output escapes an undecodable byte; here that would turn a path
-    into a different path. The original bytes are written instead.
+    The bytes written are the ones the file system uses for the path, whatever
+    stdout's own encoding is. Text output would escape a byte that is not
+    valid UTF-8, turning the path into a different path, and would fail on a
+    non-ASCII path when stdout is ASCII-only.
     """
-    previous = getattr(sys.stdout, "errors", None)
-    _set_stream_error_handler(sys.stdout, _EXACT_OUTPUT_ERRORS)
-    try:
+    line = text + os.linesep
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is None:
+        # A text-only stream (a `StringIO` under test) has no bytes to keep.
         print(text)
-    finally:
-        if previous is not None:
-            _set_stream_error_handler(sys.stdout, previous)
+        return
+    try:
+        data = os.fsencode(line)
+    except UnicodeEncodeError:
+        # An ASCII-only file system encoding cannot hold other text.
+        data = line.encode("utf-8", "surrogateescape")
+    sys.stdout.flush()
+    buffer.write(data)
+    buffer.flush()
 
 
 def _env_flag_truthy(value):
@@ -1295,7 +1303,11 @@ def main(argv=None):
             parser_project.error(
                 "project activate accepts only one of --print or --shell."
             )
-        _handle_project_command(args)
+        try:
+            _handle_project_command(args)
+        except project_resolution.ProjectScaffoldError as error:
+            print(f"Error: {error}", file=sys.stderr)
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -144,7 +144,9 @@ code "$(tw root ProjectName)"
 stdout, or nothing on stdout and a non-zero exit on failure. Quote the
 substitution so paths with spaces survive.
 
-A path that is not valid UTF-8 (possible on Linux) is printed byte for byte by
-these two commands, so the substitution still gives the real path. Other
-output is meant for reading: under a UTF-8 locale it shows such bytes as
+These two commands print the path byte for byte, as the file system stores
+it, whatever encoding the terminal uses. The substitution therefore gives the
+real path even when the path is not valid UTF-8 (possible on Linux) or holds
+non-ASCII characters under an ASCII-only locale. Other output is meant for
+reading: under a UTF-8 locale it shows bytes that are not valid UTF-8 as
 escapes like `\udcff`.

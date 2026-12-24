@@ -1,3 +1,4 @@
+import errno
 import io
 import os
 import pathlib
@@ -11,6 +12,7 @@ from unittest import mock
 from helpers import assert_same_path, parse_cli_fields
 
 from taurworks import cli
+from taurworks import project_internals
 from taurworks import project_resolution
 
 
@@ -4022,17 +4024,18 @@ def _run_cli_bytes(
 class _CapturedStreams:
     """Replace stdout and stderr with strict UTF-8 text streams over bytes."""
 
-    def __init__(self, errors: str = "strict"):
+    def __init__(self, errors: str = "strict", encoding: str = "utf-8"):
         self._errors = errors
+        self._encoding = encoding
 
     def __enter__(self):
         self._stdout_bytes = io.BytesIO()
         self._stderr_bytes = io.BytesIO()
         self.stdout = io.TextIOWrapper(
-            self._stdout_bytes, encoding="utf-8", errors=self._errors
+            self._stdout_bytes, encoding=self._encoding, errors=self._errors
         )
         self.stderr = io.TextIOWrapper(
-            self._stderr_bytes, encoding="utf-8", errors=self._errors
+            self._stderr_bytes, encoding=self._encoding, errors=self._errors
         )
         self._patches = [
             mock.patch.object(sys, "stdout", self.stdout),
@@ -4239,6 +4242,101 @@ class NonUtf8OutputCliTest(unittest.TestCase):
                 self.assertIn(b"Nothing was created", result.stderr)
                 # Not even the workspace directory was made.
                 self.assertFalse(workspace.exists())
+
+    def test_non_ascii_path_is_printed_on_an_ascii_only_stdout(self):
+        # stdout that cannot encode the path as text still gets its bytes.
+        path = "/x/pr\u00f3j"
+        shell_text = f"TAURWORKS_ACTIVATION_WORKING_DIR='{path}'"
+        with (
+            mock.patch.object(
+                project_resolution,
+                "gather_project_path_diagnostics",
+                return_value={"ok": True, "path": path},
+            ),
+            mock.patch.object(
+                project_resolution,
+                "gather_project_activate_print_diagnostics",
+                return_value={"ok": True},
+            ),
+            mock.patch.object(
+                project_resolution,
+                "format_project_activate_shell_output",
+                return_value=shell_text,
+            ),
+            _CapturedStreams(encoding="ascii") as streams,
+        ):
+            cli.main(["root", "x"])
+            cli.main(["project", "activate", "x", "--shell"])
+            self.assertEqual(
+                streams.stdout_bytes(),
+                os.fsencode(path) + b"\n" + os.fsencode(shell_text) + b"\n",
+            )
+
+    def test_exact_output_keeps_its_place_after_earlier_text_output(self):
+        with (
+            mock.patch.object(
+                project_resolution,
+                "gather_project_path_diagnostics",
+                return_value={"ok": True, "path": NON_UTF8_PATH},
+            ),
+            _CapturedStreams() as streams,
+        ):
+            print("first")
+            cli.main(["root", "x"])
+            print("last")
+            self.assertEqual(
+                streams.stdout_bytes(),
+                b"first\n" + NON_UTF8_PATH_BYTES + b"\nlast\n",
+            )
+
+    def test_non_ascii_project_root_prints_under_ascii_stdout_end_to_end(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_root = pathlib.Path(os.path.realpath(temp_dir)) / "pr\u00f3j"
+            try:
+                (project_root / ".taurworks").mkdir(parents=True)
+            except (OSError, UnicodeEncodeError) as error:
+                self.skipTest(f"filesystem refuses a non-ASCII name: {error}")
+            (project_root / ".taurworks" / "config.toml").write_text(
+                'schema_version = 1\n\n[project]\nname = "P"\n', encoding="utf-8"
+            )
+            result = _run_cli_bytes(
+                ["project", "root", str(project_root)],
+                project_root,
+                {"PYTHONIOENCODING": "ascii:strict"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, os.fsencode(str(project_root)) + b"\n")
+
+    def test_file_system_refusal_is_reported_without_a_traceback(self):
+        # macOS refuses a non-UTF-8 directory name with EILSEQ; any refusal by
+        # the file system while scaffolding takes the same path.
+        refusal = OSError(errno.EILSEQ, "Illegal byte sequence")
+        for argv in (
+            ["project", "create", "--local", "bad\udcff"],
+            ["project", "refresh", "bad\udcff"],
+        ):
+            with (
+                self.subTest(argv=argv),
+                tempfile.TemporaryDirectory() as temp_dir,
+                mock.patch.object(
+                    project_internals,
+                    "scaffold_project_metadata",
+                    side_effect=refusal,
+                ),
+                _CapturedStreams() as streams,
+            ):
+                previous = os.getcwd()
+                os.chdir(temp_dir)
+                try:
+                    with self.assertRaises(SystemExit) as raised:
+                        cli.main(argv)
+                finally:
+                    os.chdir(previous)
+                self.assertEqual(raised.exception.code, 1)
+                self.assertEqual(streams.stdout_bytes(), b"")
+                error = streams.stderr_bytes()
+                self.assertIn(b"Error: Could not set up the project at ", error)
+                self.assertIn(b"bad\\udcff: Illegal byte sequence\n", error)
 
 
 class NonUtf8PathEndToEndTest(unittest.TestCase):

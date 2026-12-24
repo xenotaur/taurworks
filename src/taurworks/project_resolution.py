@@ -1134,12 +1134,24 @@ def format_project_create_output(
     return "\n".join(lines)
 
 
+class ProjectScaffoldError(Exception):
+    """The file system refused a step of creating or refreshing a project."""
+
+    def __init__(self, target_dir: pathlib.Path, error: OSError):
+        reason = error.strerror or str(error)
+        super().__init__(f"Could not set up the project at {target_dir}: {reason}")
+        self.target_dir = target_dir
+
+
 def gather_project_refresh_diagnostics(
     path_or_name: str | None,
 ) -> dict[str, str | bool | list[str]]:
     """Collect safe refresh actions for Taurworks metadata scaffolding."""
     target_dir = resolve_project_refresh_target(path_or_name)
-    return project_internals.scaffold_project_metadata(target_dir)
+    try:
+        return project_internals.scaffold_project_metadata(target_dir)
+    except OSError as error:
+        raise ProjectScaffoldError(target_dir, error) from error
 
 
 def gather_project_working_dir_show_diagnostics(
