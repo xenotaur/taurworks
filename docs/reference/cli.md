@@ -417,6 +417,10 @@ Unlike `taurworks project create`, the location is
 | `--packages LIST` | Comma-separated extra packages to install into it. |
 | `--file YAML` | Create the environment from a Conda environment file. |
 
+With `--create-env`, `create` checks for and creates the environment the
+same way `taurworks refresh --create-env` does, described below. An
+environment that already has that name is kept and used as it is.
+
 **Writes:** project directories and config; with `--create-env`, a Conda
 environment.
 
@@ -433,6 +437,12 @@ non-zero without creating an environment, because it cannot tell whether one
 is already there. The project directory and its `.taurworks` directory, made
 before that step, are left in place; the working directory and config are
 not written.
+
+If the environment does not exist and the Conda command that creates it
+fails, the command prints an error naming that Conda command and exits
+non-zero, with the same directories left in place. After fixing the Conda
+problem, run `taurworks refresh PROJECT_NAME --create-env` to finish; `create`
+would refuse because the project directory now exists.
 
 The layout is not quite the one `taurworks create` makes: `refresh` names
 the working directory in snake case (`my_project` for `MyProject`), while

@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 import pathlib
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -504,14 +505,125 @@ class ManagerModuleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             with (
                 unittest.mock.patch.object(manager, "TAURWORKS_WORKSPACE", temp_dir),
+                unittest.mock.patch.object(
+                    manager, "get_conda_environments", return_value={"Other"}
+                ) as list_mock,
                 unittest.mock.patch.object(manager.subprocess, "run") as run_mock,
             ):
                 manager.create_project("Beta", create_env=True)
 
+        list_mock.assert_called_once_with(
+            timeout=manager.CONDA_ENV_LIST_CREATE_TIMEOUT_SECONDS
+        )
         run_mock.assert_called_once_with(
             ["conda", "create", "--name", "Beta", "python=3.11", "-y"],
             check=True,
         )
+
+    def test_create_project_create_env_skips_existing_environment(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                unittest.mock.patch.object(manager, "TAURWORKS_WORKSPACE", temp_dir),
+                unittest.mock.patch.object(
+                    manager, "get_conda_environments", return_value={"Beta"}
+                ),
+                unittest.mock.patch.object(manager.subprocess, "run") as run_mock,
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+            ):
+                manager.create_project("Beta", create_env=True)
+            run_mock.assert_not_called()
+            # The project itself is still set up around the existing environment.
+            self.assertIn("created successfully.", stdout.getvalue())
+            self.assertTrue(
+                (
+                    pathlib.Path(temp_dir) / "Beta" / ".taurworks" / "config.toml"
+                ).is_file()
+            )
+
+    def test_create_project_create_env_stops_when_conda_cannot_be_listed(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                unittest.mock.patch.object(manager, "TAURWORKS_WORKSPACE", temp_dir),
+                unittest.mock.patch.object(
+                    manager.subprocess,
+                    "run",
+                    side_effect=FileNotFoundError(
+                        2, "No such file or directory", "conda"
+                    ),
+                ) as run_mock,
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+                self.assertRaises(SystemExit) as raised,
+            ):
+                manager.create_project("Beta", create_env=True)
+            self.assertEqual(raised.exception.code, 1)
+            self.assertEqual(
+                [call.args[0] for call in run_mock.call_args_list],
+                [["conda", "env", "list"]],
+            )
+            self.assertIn(
+                "Could not check for Conda environment 'Beta'", stderr.getvalue()
+            )
+            self.assertIn("No environment was created", stderr.getvalue())
+            self.assertNotIn("created successfully", stdout.getvalue())
+
+    def test_failed_conda_create_is_reported_without_a_traceback(self):
+        cases = (
+            (None, ["conda", "create", "--name", "My Proj", "python=3.11", "-y"]),
+            (
+                "environment.yml",
+                [
+                    "conda",
+                    "env",
+                    "create",
+                    "--name",
+                    "My Proj",
+                    "--file",
+                    "environment.yml",
+                ],
+            ),
+        )
+        for function in (manager.create_project, manager.refresh_project):
+            for env_file, command in cases:
+                with (
+                    self.subTest(function.__name__, env_file=env_file),
+                    tempfile.TemporaryDirectory() as temp_dir,
+                ):
+                    failure = subprocess.CalledProcessError(1, command)
+                    with (
+                        unittest.mock.patch.object(
+                            manager, "TAURWORKS_WORKSPACE", temp_dir
+                        ),
+                        unittest.mock.patch.object(
+                            manager, "get_conda_environments", return_value=set()
+                        ),
+                        unittest.mock.patch.object(
+                            manager.subprocess, "run", side_effect=failure
+                        ) as run_mock,
+                        contextlib.redirect_stdout(io.StringIO()) as stdout,
+                        contextlib.redirect_stderr(io.StringIO()) as stderr,
+                        self.assertRaises(SystemExit) as raised,
+                    ):
+                        function("My Proj", create_env=True, env_file=env_file)
+                    self.assertEqual(raised.exception.code, 1)
+                    run_mock.assert_called_once_with(command, check=True)
+                    error = stderr.getvalue()
+                    self.assertIn(
+                        "Could not create Conda environment 'My Proj': "
+                        f"`{shlex.join(command)}` exited with status 1.",
+                        error,
+                    )
+                    self.assertIn(
+                        "run `taurworks refresh 'My Proj' --create-env`.", error
+                    )
+                    self.assertEqual(stdout.getvalue(), "")
+                    # Directories made before the Conda step stay; no config
+                    # claims an environment that was never created.
+                    project_dir = pathlib.Path(temp_dir) / "My Proj"
+                    self.assertTrue((project_dir / ".taurworks").is_dir())
+                    self.assertFalse(
+                        (project_dir / ".taurworks" / "config.toml").exists()
+                    )
 
     def test_refresh_project_writes_config_toml_not_setup_script(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -894,8 +1006,12 @@ class LegacySetupFailureTest(unittest.TestCase):
             ):
                 manager.create_project("demo", create_env=True)
             self.assertEqual(raised.exception.code, 1)
-            self.assertIn("No such file or directory: conda.", stderr.getvalue())
-            self.assertIn("left in place: directory: ", stderr.getvalue())
+            # Conda is checked before anything is created with it, so a missing
+            # executable is reported as Conda being unavailable.
+            self.assertIn(
+                "Could not check for Conda environment 'demo'", stderr.getvalue()
+            )
+            self.assertNotIn("Traceback", stderr.getvalue())
 
 
 if __name__ == "__main__":

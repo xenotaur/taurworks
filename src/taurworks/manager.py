@@ -2,6 +2,7 @@ import os
 import pathlib
 import re
 import sys
+import shlex
 import subprocess
 import tomllib
 
@@ -137,6 +138,38 @@ def create_conda_environment(
                 print(f"Installing additional packages: {package_list}")
 
         subprocess.run(conda_cmd, check=True)
+
+
+def _ensure_conda_environment(
+    project_name, env_name, python_version, packages, env_file, debug
+):
+    """Create the project's Conda environment unless it exists; exit on failure.
+
+    Used by the legacy `create` and `refresh` after they have made the
+    project's directories, which are left in place when this exits.
+    """
+    try:
+        create_conda_environment(
+            env_name, python_version, packages, env_file, debug=debug
+        )
+    except CondaUnavailableError as e:
+        print(
+            f"❌ Error: Could not check for Conda environment '{env_name}': "
+            f"{str(e).rstrip('.')}. No environment was created. "
+            "Check that `conda` works, then run the command again.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    except subprocess.CalledProcessError as e:
+        print(
+            f"❌ Error: Could not create Conda environment '{env_name}': "
+            f"`{shlex.join(e.cmd)}` exited with status {e.returncode}. "
+            "Project setup stopped; the directories already made were left in "
+            "place. Fix the Conda error shown above, then run "
+            f"`taurworks refresh {shlex.quote(project_name)} --create-env`.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
 
 def _require_encodable_project_name(project_name):
@@ -285,18 +318,9 @@ def _refresh_project_steps(
 
     # Ensure Conda environment exists, only when explicitly requested
     if create_env:
-        try:
-            create_conda_environment(
-                env_name, python_version, packages, env_file, debug=debug
-            )
-        except CondaUnavailableError as e:
-            print(
-                f"❌ Error: Could not check for Conda environment '{env_name}': "
-                f"{str(e).rstrip('.')}. No environment was created. "
-                "Check that `conda` works, then run the command again.",
-                file=sys.stderr,
-            )
-            sys.exit(1)
+        _ensure_conda_environment(
+            project_name, env_name, python_version, packages, env_file, debug
+        )
     elif debug:
         print(
             "Skipping Conda environment creation " "(pass --create-env to create one)."
@@ -816,32 +840,9 @@ def _create_project_steps(
 
     # Create Conda environment, only when explicitly requested
     if create_env:
-        if debug:
-            print(f"Creating Conda environment: {env_name} ...")
-
-        if env_file:
-            if debug:
-                print(f"Using environment file: {env_file}")
-            subprocess.run(
-                ["conda", "env", "create", "--name", env_name, "--file", env_file],
-                check=True,
-            )
-        else:
-            conda_cmd = [
-                "conda",
-                "create",
-                "--name",
-                env_name,
-                f"python={python_version}",
-                "-y",
-            ]
-            if packages:
-                package_list = packages.split(",")
-                conda_cmd.extend(package_list)
-                if debug:
-                    print(f"Installing additional packages: {package_list}")
-
-            subprocess.run(conda_cmd, check=True)
+        _ensure_conda_environment(
+            project_name, env_name, python_version, packages, env_file, debug
+        )
     elif debug:
         print(
             "Skipping Conda environment creation " "(pass --create-env to create one)."
