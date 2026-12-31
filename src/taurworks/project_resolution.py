@@ -1134,13 +1134,7 @@ def format_project_create_output(
     return "\n".join(lines)
 
 
-class ProjectScaffoldError(Exception):
-    """The file system refused a step of creating or refreshing a project."""
-
-    def __init__(self, target_dir: pathlib.Path, error: OSError):
-        reason = error.strerror or str(error)
-        super().__init__(f"Could not set up the project at {target_dir}: {reason}")
-        self.target_dir = target_dir
+ProjectScaffoldError = project_internals.ProjectScaffoldError
 
 
 def gather_project_refresh_diagnostics(

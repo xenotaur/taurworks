@@ -838,5 +838,65 @@ class NonUtf8ProjectNameTest(unittest.TestCase):
         manager._require_encodable_project_name("Projet-é-日本")
 
 
+class LegacySetupFailureTest(unittest.TestCase):
+    def test_failure_part_way_names_what_was_already_created(self):
+        for function in (manager.create_project, manager.refresh_project):
+            with (
+                self.subTest(function.__name__),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
+                workspace = os.path.join(temp_dir, "ws")
+                project_dir = os.path.join(workspace, "demo")
+                admin_dir = os.path.join(project_dir, ".taurworks")
+                real_makedirs = os.makedirs
+
+                def makedirs(path, *args, **kwargs):
+                    if path == admin_dir:
+                        raise PermissionError(13, "Permission denied", path)
+                    return real_makedirs(path, *args, **kwargs)
+
+                with (
+                    unittest.mock.patch.object(
+                        manager, "TAURWORKS_WORKSPACE", workspace
+                    ),
+                    unittest.mock.patch.object(manager.os, "makedirs", makedirs),
+                    contextlib.redirect_stderr(io.StringIO()) as stderr,
+                    contextlib.redirect_stdout(io.StringIO()) as stdout,
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    function("demo")
+                self.assertEqual(raised.exception.code, 1)
+                self.assertEqual(stdout.getvalue(), "")
+                self.assertEqual(
+                    stderr.getvalue(),
+                    f"❌ Error: Could not set up the project at {project_dir}: "
+                    f"Permission denied: {admin_dir}. Created before the failure "
+                    f"and left in place: directory: {workspace}; "
+                    f"directory: {project_dir}\n",
+                )
+                # Nothing is removed.
+                self.assertTrue(os.path.isdir(project_dir))
+
+    def test_missing_conda_executable_is_reported_not_raised(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = os.path.join(temp_dir, "ws")
+            with (
+                unittest.mock.patch.object(manager, "TAURWORKS_WORKSPACE", workspace),
+                unittest.mock.patch.object(
+                    manager.subprocess,
+                    "run",
+                    side_effect=FileNotFoundError(
+                        2, "No such file or directory", "conda"
+                    ),
+                ),
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+                self.assertRaises(SystemExit) as raised,
+            ):
+                manager.create_project("demo", create_env=True)
+            self.assertEqual(raised.exception.code, 1)
+            self.assertIn("No such file or directory: conda.", stderr.getvalue())
+            self.assertIn("left in place: directory: ", stderr.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
