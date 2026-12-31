@@ -26,6 +26,9 @@ CONDA_ENV_LIST_TIMEOUT_SECONDS = 2
 CONDA_ENV_LIST_CREATE_TIMEOUT_SECONDS = 30
 
 
+DEFAULT_PYTHON_VERSION = "3.11"
+
+
 class CondaUnavailableError(Exception):
     """Raised when the list of Conda environments could not be fetched.
 
@@ -161,12 +164,21 @@ def _ensure_conda_environment(
         )
         sys.exit(1)
     except subprocess.CalledProcessError as e:
+        # No config has been written yet, so the retry must carry the
+        # environment options itself or it would build a default environment.
+        retry = ["taurworks", "refresh", project_name, "--create-env"]
+        if python_version != DEFAULT_PYTHON_VERSION:
+            retry.extend(["--python", str(python_version)])
+        if packages:
+            retry.extend(["--packages", packages])
+        if env_file:
+            retry.extend(["--file", env_file])
         print(
             f"❌ Error: Could not create Conda environment '{env_name}': "
             f"`{shlex.join(e.cmd)}` exited with status {e.returncode}. "
             "Project setup stopped; the directories already made were left in "
             "place. Fix the Conda error shown above, then run "
-            f"`taurworks refresh {shlex.quote(project_name)} --create-env`.",
+            f"`{shlex.join(retry)}`.",
             file=sys.stderr,
         )
         sys.exit(1)

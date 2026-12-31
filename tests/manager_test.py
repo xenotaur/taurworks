@@ -540,6 +540,41 @@ class ManagerModuleTest(unittest.TestCase):
                 ).is_file()
             )
 
+    def test_failed_conda_create_retry_command_keeps_environment_options(self):
+        cases = (
+            ({}, "`taurworks refresh Beta --create-env`."),
+            (
+                {"python_version": "3.12", "packages": "numpy,my pkg"},
+                "`taurworks refresh Beta --create-env --python 3.12 "
+                "--packages 'numpy,my pkg'`.",
+            ),
+            (
+                {"env_file": "envs/my env.yml"},
+                "`taurworks refresh Beta --create-env --file 'envs/my env.yml'`.",
+            ),
+        )
+        for function in (manager.create_project, manager.refresh_project):
+            for options, expected in cases:
+                with (
+                    self.subTest(function.__name__, options=options),
+                    tempfile.TemporaryDirectory() as temp_dir,
+                    unittest.mock.patch.object(
+                        manager, "TAURWORKS_WORKSPACE", temp_dir
+                    ),
+                    unittest.mock.patch.object(
+                        manager, "get_conda_environments", return_value=set()
+                    ),
+                    unittest.mock.patch.object(
+                        manager.subprocess,
+                        "run",
+                        side_effect=subprocess.CalledProcessError(1, ["conda"]),
+                    ),
+                    contextlib.redirect_stderr(io.StringIO()) as stderr,
+                    self.assertRaises(SystemExit),
+                ):
+                    function("Beta", create_env=True, **options)
+                self.assertIn(f"then run {expected}\n", stderr.getvalue())
+
     def test_create_project_create_env_stops_when_conda_cannot_be_listed(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             with (
