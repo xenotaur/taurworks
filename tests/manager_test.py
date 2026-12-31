@@ -648,9 +648,10 @@ class ManagerModuleTest(unittest.TestCase):
                         f"`{shlex.join(command)}` exited with status 1.",
                         error,
                     )
-                    self.assertIn(
-                        "run `taurworks refresh 'My Proj' --create-env`.", error
-                    )
+                    retry = "taurworks refresh 'My Proj' --create-env"
+                    if env_file:
+                        retry += f" --file {env_file}"
+                    self.assertIn(f"run `{retry}`.", error)
                     self.assertEqual(stdout.getvalue(), "")
                     # Directories made before the Conda step stay; no config
                     # claims an environment that was never created.
