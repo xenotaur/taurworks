@@ -938,6 +938,44 @@ def set_working_dir_metadata(
     )
 
 
+def format_setup_failure(
+    target: object, error: OSError, created: list[str] | None
+) -> str:
+    """Describe a file-system refusal during project setup.
+
+    `created` lists what this run had already made, which is left in place;
+    an empty list means nothing was made, and `None` means it is not known.
+    """
+    reason = error.strerror or str(error)
+    filename = error.filename
+    if isinstance(filename, bytes):
+        filename = os.fsdecode(filename)
+    if filename is not None and str(filename) != str(target):
+        reason = f"{reason}: {filename}"
+    message = f"Could not set up the project at {target}: {reason}."
+    if created is None:
+        return message
+    if not created:
+        return f"{message} Nothing was created."
+    return f"{message} Created before the failure and left in place: " + "; ".join(
+        created
+    )
+
+
+class ProjectScaffoldError(Exception):
+    """The file system refused a step of creating or refreshing a project."""
+
+    def __init__(
+        self,
+        target_dir: pathlib.Path,
+        error: OSError,
+        created: list[str] | None = None,
+    ):
+        super().__init__(format_setup_failure(target_dir, error, created))
+        self.target_dir = target_dir
+        self.created = created
+
+
 def scaffold_project_metadata(
     target_dir: pathlib.Path,
 ) -> dict[str, str | bool | list[str]]:
@@ -953,90 +991,93 @@ def scaffold_project_metadata(
     found: list[str] = []
     metadata_is_safe_directory = False
 
-    if target_dir.exists() and not target_dir.is_dir():
-        warnings.append(f"target path exists but is not a directory: {target_dir}")
-        skipped.append(
-            "refresh scaffolding skipped because target is not a directory: "
-            f"{target_dir}"
-        )
-        return {
-            "target_dir": str(target_dir),
-            "changed": False,
-            "found": found,
-            "missing": missing,
-            "created": created,
-            "updated": updated,
-            "skipped": skipped,
-            "warnings": warnings,
-        }
-
-    if target_dir.exists():
-        found.append(f"target directory exists: {target_dir}")
-    else:
-        missing.append(f"target directory missing: {target_dir}")
-        target_dir.mkdir(parents=True, exist_ok=True)
-        created.append(f"directory: {target_dir}")
-
-    if metadata_dir.exists():
-        if metadata_dir.is_symlink():
-            warnings.append(
-                f"metadata path is a symlink and is not modified for safety: {metadata_dir}"
+    try:
+        if target_dir.exists() and not target_dir.is_dir():
+            warnings.append(f"target path exists but is not a directory: {target_dir}")
+            skipped.append(
+                "refresh scaffolding skipped because target is not a directory: "
+                f"{target_dir}"
             )
-            skipped.append(f"metadata directory creation skipped: {metadata_dir}")
-        elif metadata_dir.is_dir():
-            found.append(f"metadata directory exists: {metadata_dir}")
-            metadata_is_safe_directory = True
+            return {
+                "target_dir": str(target_dir),
+                "changed": False,
+                "found": found,
+                "missing": missing,
+                "created": created,
+                "updated": updated,
+                "skipped": skipped,
+                "warnings": warnings,
+            }
+
+        if target_dir.exists():
+            found.append(f"target directory exists: {target_dir}")
         else:
-            warnings.append(
-                f"metadata path exists but is not a directory: {metadata_dir}"
-            )
-            skipped.append(f"metadata directory creation skipped: {metadata_dir}")
-    else:
-        missing.append(f"metadata directory missing: {metadata_dir}")
-        metadata_dir.mkdir(parents=True, exist_ok=True)
-        created.append(f"directory: {metadata_dir}")
-        metadata_is_safe_directory = True
+            missing.append(f"target directory missing: {target_dir}")
+            target_dir.mkdir(parents=True, exist_ok=True)
+            created.append(f"directory: {target_dir}")
 
-    if config_path.exists():
-        if config_path.is_symlink():
-            warnings.append(
-                f"config path is a symlink and is not modified for safety: {config_path}"
-            )
-            skipped.append(f"config file update skipped: {config_path}")
-        elif config_path.is_file():
-            found.append(f"config exists: {config_path}")
-            try:
-                config = read_project_config(target_dir)
-                updated_config, repairs = ensure_minimal_project_config(
-                    target_dir, config
+        if metadata_dir.exists():
+            if metadata_dir.is_symlink():
+                warnings.append(
+                    f"metadata path is a symlink and is not modified for safety: {metadata_dir}"
                 )
-                if repairs:
-                    write_project_config(target_dir, updated_config)
-                    updated.append(f"config repaired: {config_path}")
-                    updated.extend(f"config repair: {repair}" for repair in repairs)
-                else:
-                    skipped.append(
-                        f"config file retained without changes: {config_path}"
-                    )
-            except (ProjectConfigError, tomllib.TOMLDecodeError) as error:
-                warnings.append(f"config file not updated: {error}")
-                skipped.append(f"config file update skipped: {config_path}")
+                skipped.append(f"metadata directory creation skipped: {metadata_dir}")
+            elif metadata_dir.is_dir():
+                found.append(f"metadata directory exists: {metadata_dir}")
+                metadata_is_safe_directory = True
+            else:
+                warnings.append(
+                    f"metadata path exists but is not a directory: {metadata_dir}"
+                )
+                skipped.append(f"metadata directory creation skipped: {metadata_dir}")
         else:
-            warnings.append(
-                f"config path exists but is not a regular file: {config_path}"
-            )
+            missing.append(f"metadata directory missing: {metadata_dir}")
+            metadata_dir.mkdir(parents=True, exist_ok=True)
+            created.append(f"directory: {metadata_dir}")
+            metadata_is_safe_directory = True
+
+        if config_path.exists():
+            if config_path.is_symlink():
+                warnings.append(
+                    f"config path is a symlink and is not modified for safety: {config_path}"
+                )
+                skipped.append(f"config file update skipped: {config_path}")
+            elif config_path.is_file():
+                found.append(f"config exists: {config_path}")
+                try:
+                    config = read_project_config(target_dir)
+                    updated_config, repairs = ensure_minimal_project_config(
+                        target_dir, config
+                    )
+                    if repairs:
+                        write_project_config(target_dir, updated_config)
+                        updated.append(f"config repaired: {config_path}")
+                        updated.extend(f"config repair: {repair}" for repair in repairs)
+                    else:
+                        skipped.append(
+                            f"config file retained without changes: {config_path}"
+                        )
+                except (ProjectConfigError, tomllib.TOMLDecodeError) as error:
+                    warnings.append(f"config file not updated: {error}")
+                    skipped.append(f"config file update skipped: {config_path}")
+            else:
+                warnings.append(
+                    f"config path exists but is not a regular file: {config_path}"
+                )
+                skipped.append(f"config file update skipped: {config_path}")
+        elif metadata_is_safe_directory:
+            missing.append(f"config missing: {config_path}")
+            config, _ = ensure_minimal_project_config(target_dir, {})
+            try:
+                write_project_config(target_dir, config)
+                created.append(f"file: {config_path}")
+            except ProjectConfigError as error:
+                warnings.append(f"config file not created: {error}")
+                skipped.append(f"config file creation skipped: {config_path}")
+        else:
             skipped.append(f"config file update skipped: {config_path}")
-    elif metadata_is_safe_directory:
-        missing.append(f"config missing: {config_path}")
-        config, _ = ensure_minimal_project_config(target_dir, {})
-        try:
-            write_project_config(target_dir, config)
-            created.append(f"file: {config_path}")
-        except ProjectConfigError as error:
-            warnings.append(f"config file not created: {error}")
-            skipped.append(f"config file creation skipped: {config_path}")
-    else:
-        skipped.append(f"config file update skipped: {config_path}")
+    except OSError as error:
+        raise ProjectScaffoldError(target_dir, error, created + updated) from error
 
     changed = bool(created or updated)
 

@@ -156,6 +156,22 @@ def _require_encodable_project_name(project_name):
         sys.exit(1)
 
 
+def _make_directory(path, created):
+    """Create `path` if it is missing, recording it in `created` when made."""
+    if os.path.isdir(path):
+        return
+    os.makedirs(path, exist_ok=True)
+    created.append(f"directory: {path}")
+
+
+def _exit_on_setup_failure(project_name, error, created):
+    """Report a file-system refusal during project setup, then exit."""
+    project_dir = os.path.join(TAURWORKS_WORKSPACE, project_name)
+    message = project_internals.format_setup_failure(project_dir, error, created)
+    print(f"❌ Error: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
 def camel_to_snake(name):
     """Convert CamelCase to snake_case."""
     return re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower()
@@ -218,6 +234,33 @@ def refresh_project(
     debug=False,
 ):
     """Ensures a project is correctly set up."""
+    created = []
+    try:
+        _refresh_project_steps(
+            project_name,
+            python_version,
+            packages,
+            env_file,
+            create_env,
+            debug,
+            created,
+        )
+    except OSError as error:
+        _exit_on_setup_failure(project_name, error, created)
+
+
+def _refresh_project_steps(
+    project_name,
+    python_version="3.11",
+    packages=None,
+    env_file=None,
+    create_env=False,
+    debug=False,
+    created=None,
+):
+    """Run the steps of `refresh_project`, recording new directories in `created`."""
+    if created is None:
+        created = []
     _require_encodable_project_name(project_name)
     project_dir = os.path.join(TAURWORKS_WORKSPACE, project_name)
     admin_dir = os.path.join(project_dir, ".taurworks")
@@ -226,19 +269,19 @@ def refresh_project(
     env_name = f"{project_name}"
 
     # Ensure workspace exists
-    os.makedirs(TAURWORKS_WORKSPACE, exist_ok=True)
+    _make_directory(TAURWORKS_WORKSPACE, created)
 
     # Ensure project directory exists
     if not os.path.exists(project_dir):
         if debug:
             print(f"Creating project directory: {project_dir}")
-        os.makedirs(project_dir)
+        _make_directory(project_dir, created)
 
     # Ensure .taurworks directory exists
     if not os.path.exists(admin_dir):
         if debug:
             print(f"Creating .taurworks directory: {admin_dir}")
-        os.makedirs(admin_dir)
+        _make_directory(admin_dir, created)
 
     # Ensure Conda environment exists, only when explicitly requested
     if create_env:
@@ -269,7 +312,7 @@ def refresh_project(
     if not os.path.exists(repo_dir):
         if debug:
             print(f"Creating repository directory: {repo_dir}")
-        os.makedirs(repo_dir)
+        _make_directory(repo_dir, created)
 
     # Ensure declarative activation config exists (never overwrites existing values)
     config_changes = _write_initial_project_config(
@@ -724,6 +767,33 @@ def create_project(
     debug=False,
 ):
     """Creates a new project with the predefined structure."""
+    created = []
+    try:
+        _create_project_steps(
+            project_name,
+            python_version,
+            packages,
+            env_file,
+            create_env,
+            debug,
+            created,
+        )
+    except OSError as error:
+        _exit_on_setup_failure(project_name, error, created)
+
+
+def _create_project_steps(
+    project_name,
+    python_version="3.11",
+    packages=None,
+    env_file=None,
+    create_env=False,
+    debug=False,
+    created=None,
+):
+    """Run the steps of `create_project`, recording new directories in `created`."""
+    if created is None:
+        created = []
     _require_encodable_project_name(project_name)
     project_dir = os.path.join(TAURWORKS_WORKSPACE, project_name)
 
@@ -740,9 +810,9 @@ def create_project(
     env_name = f"{project_name}"
 
     # Ensure workspace exists
-    os.makedirs(TAURWORKS_WORKSPACE, exist_ok=True)
-    os.makedirs(project_dir, exist_ok=True)
-    os.makedirs(admin_dir, exist_ok=True)
+    _make_directory(TAURWORKS_WORKSPACE, created)
+    _make_directory(project_dir, created)
+    _make_directory(admin_dir, created)
 
     # Create Conda environment, only when explicitly requested
     if create_env:
@@ -784,7 +854,7 @@ def create_project(
         )
 
     # Create the repository directory
-    os.makedirs(repo_dir, exist_ok=True)
+    _make_directory(repo_dir, created)
 
     # Ensure declarative activation config exists (never overwrites existing values)
     config_changes = _write_initial_project_config(

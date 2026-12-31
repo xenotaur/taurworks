@@ -4336,7 +4336,59 @@ class NonUtf8OutputCliTest(unittest.TestCase):
                 self.assertEqual(streams.stdout_bytes(), b"")
                 error = streams.stderr_bytes()
                 self.assertIn(b"Error: Could not set up the project at ", error)
-                self.assertIn(b"bad\\udcff: Illegal byte sequence\n", error)
+                self.assertIn(b"bad\\udcff: Illegal byte sequence.\n", error)
+
+
+class SetupFailureCliTest(unittest.TestCase):
+    """A refusal by the file system is one error line, not a traceback."""
+
+    def setUp(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root ignores directory permissions")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp_dir = pathlib.Path(os.path.realpath(temp.name))
+        self.read_only = self.temp_dir / "locked"
+        self.read_only.mkdir()
+        self.read_only.chmod(0o555)
+        self.addCleanup(self.read_only.chmod, 0o755)
+        probe = self.read_only / "probe"
+        try:
+            probe.mkdir()
+        except OSError:
+            return
+        self.skipTest("file system does not enforce directory permissions")
+
+    def assert_reported(self, result, target):
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, output)
+        self.assertNotIn(b"Traceback", output)
+        self.assertIn(
+            b"Could not set up the project at " + os.fsencode(str(target)),
+            result.stderr,
+        )
+        self.assertIn(b"Permission denied", result.stderr)
+        self.assertIn(b"Nothing was created.", result.stderr)
+        self.assertEqual(list(self.read_only.iterdir()), [])
+
+    def test_project_create_and_refresh_in_a_read_only_directory(self):
+        for args in (
+            ["project", "create", "--local", "New"],
+            ["project", "refresh", "New"],
+        ):
+            with self.subTest(args=args):
+                result = _run_cli_bytes(args, self.read_only)
+                self.assert_reported(result, self.read_only / "New")
+
+    def test_legacy_create_and_refresh_in_a_read_only_workspace(self):
+        for command in ("create", "refresh"):
+            with self.subTest(command):
+                result = _run_cli_bytes(
+                    [command, "New"],
+                    self.temp_dir,
+                    {"TAURWORKS_WORKSPACE": str(self.read_only)},
+                )
+                self.assert_reported(result, self.read_only / "New")
 
 
 class NonUtf8PathEndToEndTest(unittest.TestCase):

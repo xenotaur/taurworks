@@ -121,6 +121,51 @@ class ProjectInternalsTest(unittest.TestCase):
                 diagnostics["warnings"],
             )
 
+    def test_scaffold_failure_names_what_was_already_created(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_dir = pathlib.Path(temp_dir) / "Demo"
+            real_mkdir = pathlib.Path.mkdir
+
+            def mkdir(path, *args, **kwargs):
+                if path.name == ".taurworks":
+                    raise PermissionError(13, "Permission denied", str(path))
+                return real_mkdir(path, *args, **kwargs)
+
+            with (
+                mock.patch.object(pathlib.Path, "mkdir", mkdir),
+                self.assertRaises(project_internals.ProjectScaffoldError) as raised,
+            ):
+                project_internals.scaffold_project_metadata(project_dir)
+
+            self.assertEqual(
+                str(raised.exception),
+                f"Could not set up the project at {project_dir}: Permission "
+                f"denied: {project_dir / '.taurworks'}. Created before the "
+                f"failure and left in place: directory: {project_dir}",
+            )
+            self.assertEqual(raised.exception.created, [f"directory: {project_dir}"])
+            # Nothing is removed: the directory this run made is still there.
+            self.assertTrue(project_dir.is_dir())
+
+    def test_scaffold_failure_before_any_step_says_nothing_was_created(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_dir = pathlib.Path(temp_dir) / "Demo"
+            with (
+                mock.patch.object(
+                    pathlib.Path,
+                    "mkdir",
+                    side_effect=OSError(92, "Illegal byte sequence"),
+                ),
+                self.assertRaises(project_internals.ProjectScaffoldError) as raised,
+            ):
+                project_internals.scaffold_project_metadata(project_dir)
+            self.assertEqual(
+                str(raised.exception),
+                f"Could not set up the project at {project_dir}: Illegal byte "
+                "sequence. Nothing was created.",
+            )
+            self.assertFalse(project_dir.exists())
+
     def test_scaffold_project_metadata_writes_minimal_schema(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             project_dir = pathlib.Path(temp_dir) / "SchemaProject"
